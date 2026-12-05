@@ -1,1 +1,1 @@
-"# C-Concepts" 
+Learn C with proper concepts
