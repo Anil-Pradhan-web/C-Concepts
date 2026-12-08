@@ -1,323 +1,223 @@
-# 3. Conditions in C (Decision Making)
+# 3. Conditions & Decision Making in C
 
-In real life we make decisions: "If it rains, I will take an umbrella."  
-In C programming, we also make decisions using **control statements**. These are called conditional statements.
+## 1. Truthiness in C
 
----
+C89 has no native `boolean` keyword (C99 added `<stdbool.h>` with `bool`, `true`, `false`, which are just `1` and `0` under the hood). Every condition in C follows one simple rule:
+- **`0`** (or `0.0`, `'\0'`, `NULL`) → **False**
+- **ANY non-zero value** (including `1`, `-5`, `'A'`, `0.001`) → **True**
 
-## 1. Why we need Conditions?
-
-Conditions allow the program to choose between different paths.  
-Without conditions, a program would run the same way every time, which is not useful for real software.
-
----
-
-## 2. Types of Conditional Statements
-
-C provides the following decision-making statements:
-
-1. `if` statement
-2. `if-else` statement
-3. `else-if` ladder
-4. Nested `if`
-5. `switch` statement
-
----
-
-## 3. if Statement
-
-The `if` statement runs a block of code only if the condition is true.
-
-### Syntax:
 ```c
-if (condition) {
-    // code runs if condition is true
+if (-10) {
+    printf("This EXECUTES because -10 is non-zero!\n");
 }
 ```
 
-### Example:
+---
+
+## 2. `if`, `if-else`, `else-if` Ladder, and Nested `if`
+
+### Syntax Overview
+```c
+// 1. Simple if
+if (condition) { /* runs when non-zero */ }
+
+// 2. if-else
+if (condition) { /* true branch */ } else { /* false branch */ }
+
+// 3. else-if ladder (mutually exclusive — first true branch wins, rest skipped!)
+if (cond1) { ... }
+else if (cond2) { ... }
+else { ... }
+```
+
+### Example: Nested `if` (Driving Eligibility — Fixed)
 ```c
 #include <stdio.h>
 
-int main() {
-    int age = 18;
-
-    if (age >= 18) {
-        printf("You are eligible to vote.");
-    }
-
-    return 0;
-}
-```
-
-### Output:
-```
-You are eligible to vote.
-```
-
----
-
-## 4. if-else Statement
-
-The `if-else` statement provides two paths: one if condition is true, another if condition is false.
-
-### Syntax:
-```c
-if (condition) {
-    // code if true
-} else {
-    // code if false
-}
-```
-
-### Example:
-```c
-#include <stdio.h>
-
-int main() {
-    int marks = 75;
-
-    if (marks >= 40) {
-        printf("You are passed.");
-    } else {
-        printf("You are failed.");
-    }
-
-    return 0;
-}
-```
-
-### Output:
-```
-You are passed.
-```
-
----
-
-## 5. else-if Ladder
-
-Used when there are more than two conditions to check.
-
-### Syntax:
-```c
-if (condition1) {
-    // code for condition 1
-} else if (condition2) {
-    // code for condition 2
-} else {
-    // code if none of the above is true
-}
-```
-
-### Example: Grade Calculation
-```c
-#include <stdio.h>
-
-int main() {
-    int marks = 85;
-
-    if (marks >= 90) {
-        printf("Grade: A");
-    } else if (marks >= 80) {
-        printf("Grade: B");
-    } else if (marks >= 70) {
-        printf("Grade: C");
-    } else if (marks >= 60) {
-        printf("Grade: D");
-    } else {
-        printf("Grade: F");
-    }
-
-    return 0;
-}
-```
-
-### Output:
-```
-Grade: B
-```
-
----
-
-## 6. Nested if
-
-An `if` statement inside another `if` statement is called nested `if`.
-
-### Example:
-```c
-#include <stdio.h>
-
-int main() {
+int main(void) {
     int age = 25;
-    int hasLicense = 1;  // 1 means yes, 0 means no
+    int hasLicense = 1;   // 1 = yes, 0 = no
 
     if (age >= 18) {
-        if (hasLicense == 1) {
-            print("You can drive.");
+        if (hasLicense) {
+            printf("You can drive.\n");
         } else {
-            printf("You need a license to drive.");
+            printf("You need a license to drive.\n");
         }
     } else {
-        printf("You are too young to drive.");
+        printf("You are too young to drive.\n");
     }
 
     return 0;
 }
 ```
 
-### Output:
+### The Dangling `else` Problem (Classic Exam Question!)
+When braces `{ }` are omitted in nested `if` statements, **every `else` automatically attaches to the nearest unmatched `if` above it** — indentation does NOT matter to the compiler!
+
+```c
+int a = 5, b = 10;
+if (a > 10)
+    if (b > 5)
+        printf("X");
+else                    // Visually aligned with outer if,
+    printf("Y");        // BUT actually belongs to `if (b > 5)`!
 ```
-You can drive.
-```
+**Output:** Nothing prints! Because `a > 10` is false, execution never enters the inner `if-else` at all.  
+**Rule:** Always wrap `if`/`else` bodies in `{ }` even for single lines.
 
 ---
 
-## 7. switch Statement
+## 3. Common `if` Traps
 
-The `switch` statement is used when one variable can have many fixed values. It is cleaner than a long `else-if` ladder.
+1. **Semicolon after `if`:**
+   ```c
+   if (x > 10);            // <-- Empty statement ends the `if`!
+   {
+       printf("Big\n");    // ALWAYS runs regardless of x!
+   }
+   ```
+2. **Assignment `=` instead of Equality `==`:**
+   ```c
+   int x = 5;
+   if (x = 0)              // Assigns 0 to x; value of (x = 0) is 0 (FALSE)!
+       printf("Zero\n");
+   else
+       printf("Not zero, x is now %d\n", x); // Prints: Not zero, x is now 0!
+   ```
+   *(Exam tip: Writing `if (0 == x)` — called Yoda conditions — turns an accidental `=` into a compile error.)*
 
-### Syntax:
+---
+
+## 4. The `switch` Statement (Deep Dive)
+
+`switch` performs **multi-way branching** based on an integer value, often compiled into a fast jump table.
+
 ```c
-switch (variable) {
-    case value1:
-        // code
+switch (expression) {
+    case constant1:
+        // statements
         break;
-    case value2:
-        // code
+    case constant2:
+        // statements
         break;
     default:
-        // code if no case matches
+        // runs if no case matches
 }
 ```
 
-### Example: Day of Week
+### Strict Rules for `switch` (Frequently Tested in Exams!)
+1. **Only integer types allowed:** `expression` must evaluate to `int`, `char`, `short`, `long`, or `enum`. **`float`, `double`, and strings (`"abc"`) are compile errors.**
+2. **Case labels must be compile-time constants:** `case 5:`, `case 'A':`, `case 2 + 3:` are valid. `case x:` (a variable) or `case 1..5:` is **illegal** in standard C.
+3. **No duplicate case values:** Two `case 65:` and `case 'A':` in the same `switch` cause a compile error (since `'A'` is ASCII `65`).
+4. **Fall-through Behavior:** Without `break;`, execution falls straight into the next `case` *without checking its label*!
+5. **Variable declaration inside `case`:** Declaring `int temp = 5;` directly after `case 1:` without `{ }` is a syntax error in C before C23 because a label cannot precede a declaration directly. Wrap the case body in `{ ... }` if declaring local variables.
+
+### Intentional Fall-Through Example: Vowel vs Consonant
 ```c
 #include <stdio.h>
 
-int main() {
-    int day = 3;
+int main(void) {
+    char ch = 'E';
 
-    switch (day) {
-        case 1:
-            printf("Monday");
-            break;
-        case 2:
-            printf("Tuesday");
-            break;
-        case 3:
-            printf("Wednesday");
-            break;
-        case 4:
-            printf("Thursday");
-            break;
-        case 5:
-            printf("Friday");
+    switch (ch) {
+        case 'a': case 'e': case 'i': case 'o': case 'u':
+        case 'A': case 'E': case 'I': case 'O': case 'U':
+            printf("%c is a Vowel\n", ch);
             break;
         default:
-            printf("Invalid day");
+            printf("%c is a Consonant (or non-vowel)\n", ch);
     }
 
     return 0;
 }
 ```
+**Output:** `E is a Vowel`
 
-### Output:
-```
-Wednesday
-```
+### `if-else` vs `switch`
 
----
-
-## 8. Difference between if-else and switch
-
-| if-else | switch |
-|---------|--------|
-| Checks conditions (true/false) | Checks equality of a variable |
-| Good for ranges (like `marks >= 60`) | Good for fixed values (like `day == 3`) |
-| Can use logical operators (`&&`, `\|\|`) | Cannot use logical operators directly |
-| More flexible | Faster for many fixed values |
+| Feature | `if-else` / `else-if` | `switch` |
+|---|---|---|
+| **Conditions tested** | Any expression (`marks >= 80`, `a && b`, `float`, `strcmp`) | Equality (`==`) against **integer/char constants** only |
+| **Ranges** | Ideal (`marks >= 60 && marks < 80`) | Impractical |
+| **Execution speed** | Linear evaluation top-to-bottom | Often $O(1)$ jump table for dense cases |
+| **Fall-through** | Never happens | Happens automatically unless `break` is present |
 
 ---
 
-## 9. Example Code: Voting Eligibility with Nested if
+## 5. Ternary (Conditional) Operator `?:`
+
+`condition ? expr_if_true : expr_if_false` is the **only ternary operator** in C. Unlike `if-else` (a statement), `?:` is an **expression that evaluates to a value**.
 
 ```c
-#include <stdio.h>
+int a = 15, b = 22;
+int max = (a > b) ? a : b;   // max becomes 22
+```
+**Associativity Trap:** `?:` is **right-to-left** associative:
+`a > b ? a > c ? a : c : b > c ? b : c` finds the max of 3 numbers (though parentheses make it much safer to read!).
 
-int main() {
-    int age;
-    char hasVoterID;
+---
 
-    printf("Enter your age: ");
-    scanf("%d", &age);
+## 6. Exam Output Prediction Traps
 
-    printf("Do you have Voter ID? (y/n): ");
-    scanf(" %c", &hasVoterID);
-
-    if (age >= 18) {
-        if (hasVoterID == 'y') {
-            printf("You can vote.");
-        } else {
-            printf("You are eligible but need Voter ID.");
-        }
-    } else {
-        printf("You are not eligible to vote.");
-    }
-
-    return 0;
+### Trap 1: `switch` Without `break` + `default` in the Middle
+```c
+int x = 2;
+switch (x) {
+    default: printf("D ");
+    case 1:  printf("1 ");
+    case 2:  printf("2 ");
+    case 3:  printf("3 ");
 }
 ```
+**Output:** `2 3 `  
+**Why:** `x == 2` jumps directly to `case 2:`, prints `2 `, then falls through `case 3:` and prints `3 `. `default` is skipped because `case 2` matched! *(If `x = 9`, it enters `default:` and prints `D 1 2 3 ` because there is no `break`!)*
+
+### Trap 2: Floating-Point Precision Inside `if`
+```c
+float f = 0.1f;
+if (f == 0.1)
+    printf("Equal\n");
+else
+    printf("Not Equal\n");
+```
+**Output:** `Not Equal`  
+**Why:** `0.1` without `f` is a `double`. `0.1` cannot be represented exactly in binary, so `float` (`0.1f`) and `double` (`0.1`) differ at lower bits! Compare floats with `fabs(a - b) < 1e-6`, never `==`.
+
+### Trap 3: `else-if` Short-Circuiting
+```c
+int n = 95;
+if (n >= 40) printf("Pass ");
+else if (n >= 90) printf("Topper ");
+```
+**Output:** `Pass ` (NOT `Pass Topper`!)  
+**Why:** In an `else-if` ladder, the **first** matching condition (`n >= 40`) runs and skips the rest. Always order range checks from strictest (`>= 90`) to loosest (`>= 40`).
 
 ---
 
-## Key Points for Exam
+## 7. Viva Questions & Answers
 
-- `if` runs code when condition is true.
-- `if-else` gives two paths: true or false.
-- `else-if` ladder is used for multiple conditions.
-- Nested `if` is an `if` inside another `if`.
-- `switch` is used for fixed values of one variable.
-- `break` is important in `switch` to stop checking further cases.
-- `default` runs when no `case` matches in `switch`.
+1. **What is the dangling `else` problem and how do you prevent it?**  
+   In nested `if`s without braces, an `else` binds to the nearest preceding unmatched `if`, even if indentation suggests otherwise. Prevent it by always using `{ }` braces.
 
----
+2. **Why can't we use `float` or strings in a `switch` statement?**  
+   C requires `switch` expressions and `case` labels to be integral constant expressions so the compiler can generate fast jump tables or integer comparisons; floating-point equality is imprecise and strings are arrays/pointers.
 
-## Common Mistakes by Beginners
+3. **Does `default` have to be the last case in a `switch`?**  
+   No, `default` can appear anywhere inside `switch`, though if it isn't last, you must put `break;` at the end of `default` to avoid falling through into the next `case`.
 
-1. Forgetting `break` in `switch` — all cases after the matched case will also run.
-2. Using `=` instead of `==` inside `if` — `=` assigns, `==` compares.
-3. Not putting condition inside parentheses `()` after `if`.
-4. Forgetting `{ }` around multiple statements in `if` or `else`.
-5. `switch` works with `int` and `char`, not with `float` or `double`.
+4. **How does `if (-5)` evaluate in C?**  
+   True. In C, `0` is false and every non-zero value (positive or negative) is true.
+
+5. **What is the difference between `if-else` and the `?:` ternary operator?**  
+   `if-else` is a control-flow statement that executes blocks of statements; `?:` is an expression that computes and returns a single value, so it can be used inside assignments or `return` statements.
 
 ---
 
-## Real World Use in Software Engineering
+## 8. Quick Revision Cheat Sheet
 
-- **Login systems:** If password is correct, allow access; else show error.
-- **E-commerce:** If amount is greater than 500, give free shipping.
-- **Games:** If player health is zero, game over.
-- **ATM machines:** If pin is correct, show menu; else block card.
-- **Grading systems:** `switch` or `if-else` to assign grades based on marks.
-
----
-
-## Viva Questions
-
-1. What is the difference between `if` and `if-else`?
-2. When should we use `switch` instead of `if-else`?
-3. What is the purpose of `break` in `switch`?
-4. What is nested `if`? Give an example.
-5. Can we use `float` in `switch`? Why or why not?
-6. What happens if we forget `break` in a `switch` case?
-
----
-
-## Quick Revision
-
-- `if` = one path (true only).
-- `if-else` = two paths (true or false).
-- `else-if` = multiple paths.
-- `switch` = fixed values of one variable.
-- `break` stops `switch` from falling through.
-- Condition goes inside `()` after `if` or `switch`.
+- **Truthiness:** `0` = False; any non-zero (`-1`, `42`, `'a'`) = True.
+- **Dangling `else`:** Attaches to nearest unmatched `if` — always use `{ }`.
+- **`switch` rules:** `int`/`char`/`enum` only; constant `case` labels; no duplicates; add `break` to stop fall-through.
+- **Ladder order:** Check highest/strictest condition first (`>= 90` before `>= 40`).
+- **Float comparison trap:** `0.1f != 0.1` — avoid `==` on floats.

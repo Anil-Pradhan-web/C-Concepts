@@ -1,193 +1,161 @@
-# 3. Race Condition and Critical Section in Shared Memory
+# 3. Race Conditions & Critical Section Synchronization in Shared Memory
 
-When multiple processes read and write the same shared memory at the same time, problems can occur. This chapter explains **race condition** and **critical section** in the context of shared memory, and how to protect shared memory using **semaphores**.
+## 1. Why Shared Memory Alone Fails Under Concurrency
 
----
+Because Shared Memory exposes raw RAM directly to multiple processes, concurrent updates cause **Lost Updates (Race Conditions)**:
 
-## What is a Race Condition in Shared Memory?
-
-A **race condition** happens when two or more processes access shared memory at the same time, and at least one of them is writing. The final result depends on which process runs first — which is unpredictable.
-
-### Example Problem:
-Two processes increment a shared counter in shared memory:
-```c
-(*counter)++;
+Suppose `*counter = 0`, and two processes run `*counter = *counter + 1`:
 ```
-
-If both read `counter = 10` at the same time, both write `11`. But the correct result should be `12`.
-
----
-
-## What is a Critical Section?
-
-The **critical section** is the part of code where a process accesses shared memory (shared resource).  
-Only **one process** should be in the critical section at a time.
-
----
-
-## Protecting Shared Memory with Semaphores
-
-We use a **semaphore** as a lock. A process must:
-1. Call `sem_wait()` before entering the critical section.
-2. Do its work in shared memory.
-3. Call `sem_post()` after leaving the critical section.
+Time   Process 1                         Process 2                     Shared RAM (*counter)
+────   ───────────────────────────────   ───────────────────────────   ─────────────────────
+t1     temp1 = *counter  (reads 0)                                     0
+t2                                       temp2 = *counter (reads 0)    0
+t3     temp1++           (1)                                           0
+t4     *counter = temp1  (writes 1)                                    1
+t5                                       temp2++          (1)          1
+t6                                       *counter = temp2 (writes 1!)  1   <-- LOST UPDATE!
+```
+Both processes incremented once, yet `*counter` ends up `1` instead of `2`!
 
 ---
 
-## Example Code: Shared Memory with Semaphore Protection
+## 2. Two Ways to Protect Shared Memory with POSIX Semaphores
 
-This program has two parts in one file (you can split into two processes):
-- Creates shared memory for a counter.
-- Uses an **unnamed semaphore** to protect the critical section.
-- Two child processes increment the counter safely.
+| Approach | When to Use | Key Detail |
+|---|---|---|
+| **Method A: Unnamed Semaphore *Inside* Shared Memory** | Parent & Child (via `fork()`) or shared-memory structs | Put `sem_t` inside the shared `struct`, call **`sem_init(&shm->sem, 1, 1)`** (`pshared = 1`!) |
+| **Method B: Named Semaphore + Shared Memory** | Two **completely separate** programs (`writer.c` & `reader.c`) | Open **`sem_open("/shm_sem", O_CREAT, 0666, 1)`** (`<fcntl.h>` required!) |
+
+---
+
+## 3. Method A: Unnamed Semaphore Placed Inside Shared Memory (`fork()` Demo)
+
+Notice how placing `sem_t lock;` **inside** the shared memory struct (`shmget(IPC_PRIVATE, ...)`) and passing `pshared = 1` lets both forked children share the *exact same* semaphore in physical RAM!
 
 ```c
 #include <stdio.h>
-#include <stdlib.h>
+#include <time.h>
 #include <unistd.h>
 #include <sys/ipc.h>
 #include <sys/shm.h>
 #include <sys/wait.h>
 #include <semaphore.h>
-#include <sys/types.h>
 
-sem_t *sem;       // semaphore pointer
-int *counter;     // shared memory counter
+typedef struct {
+    sem_t lock;       // Lives IN shared memory so both processes see the SAME sem_t!
+    int counter;
+} SharedState;
 
-void increment_counter(const char *name, int times) {
-    int i;
-    for (i = 0; i < times; i++) {
-        sem_wait(sem);          // enter critical section
+void increment_worker(SharedState *shm, const char *name, int times) {
+    for (int i = 0; i < times; i++) {
+        sem_wait(&shm->lock);     // ---- ENTER CRITICAL SECTION ----
 
-        int temp = *counter;    // read
-        temp++;                 // increment locally
-        usleep(100);            // simulate delay to make race visible if unprotected
-        *counter = temp;        // write back
+        int temp = shm->counter;
+        struct timespec ts = {0, 1000000L};
+        nanosleep(&ts, NULL);     // 1 ms delay: exposes race if lock is removed!
+        shm->counter = temp + 1;
+        printf("%s -> counter = %d\n", name, shm->counter);
 
-        printf("%s: counter = %d\n", name, *counter);
-
-        sem_post(sem);          // leave critical section
+        sem_post(&shm->lock);     // ---- LEAVE CRITICAL SECTION ----
     }
 }
 
-int main() {
-    key_t key = ftok("shmfile", 65);
-    int shmid = shmget(key, 1024, 0666 | IPC_CREAT);
-    counter = (int *) shmat(shmid, NULL, 0);
-    *counter = 0;
+int main(void) {
+    // IPC_PRIVATE creates an anonymous shared segment for parent & forked children
+    int shmid = shmget(IPC_PRIVATE, sizeof(SharedState), 0600 | IPC_CREAT);
+    if (shmid == -1) { perror("shmget"); return 1; }
 
-    // Initialize unnamed semaphore in shared memory (value = 1)
-    sem = sem_open("/shm_sem", O_CREAT, 0666, 1);
-    if (sem == SEM_FAILED) {
-        perror("sem_open");
+    SharedState *shm = shmat(shmid, NULL, 0);
+    if (shm == (void *)-1) { perror("shmat"); return 1; }
+
+    shm->counter = 0;
+    // pshared = 1 (inter-process!), initial value = 1 (binary lock)
+    if (sem_init(&shm->lock, 1, 1) == -1) {
+        perror("sem_init");
         return 1;
     }
 
-    pid_t pid1 = fork();
-    if (pid1 == 0) {
-        increment_counter("Child-1", 5);
-        exit(0);
+    if (fork() == 0) {
+        increment_worker(shm, "Child-1", 5);
+        shmdt(shm);
+        _exit(0);
+    }
+    if (fork() == 0) {
+        increment_worker(shm, "Child-2", 5);
+        shmdt(shm);
+        _exit(0);
     }
 
-    pid_t pid2 = fork();
-    if (pid2 == 0) {
-        increment_counter("Child-2", 5);
-        exit(0);
-    }
+    while (wait(NULL) > 0);   // Wait for BOTH children to finish
 
-    waitpid(pid1, NULL, 0);
-    waitpid(pid2, NULL, 0);
+    printf("Final counter = %d (guaranteed 10!)\n", shm->counter);
 
-    printf("Final counter value = %d (should be 10)\n", *counter);
-
-    // Cleanup
-    shmdt(counter);
+    sem_destroy(&shm->lock);
+    shmdt(shm);
     shmctl(shmid, IPC_RMID, NULL);
-    sem_close(sem);
-    sem_unlink("/shm_sem");
-
     return 0;
 }
 ```
-
-### Compile:
+Compile & run:
 ```bash
-gcc shm_semaphore.c -o shm_semaphore -lpthread
-```
-
-### Output:
-```
-Child-1: counter = 1
-Child-2: counter = 2
-Child-1: counter = 3
-Child-2: counter = 4
-...
-Final counter value = 10 (should be 10)
-```
-
-**Without semaphore protection**, the final value would often be less than 10 due to race condition.
-
----
-
-## Without Semaphore (Race Condition Example)
-
-If you remove `sem_wait()` and `sem_post()`, the output becomes unpredictable:
-```
-Child-1: counter = 1
-Child-1: counter = 2
-Child-2: counter = 2   <-- lost update!
-Child-1: counter = 3
-...
-Final counter value = 7 (wrong! should be 10)
+gcc -Wall -Wextra shm_unnamed_sem.c -o shm_unnamed_sem -pthread
+./shm_unnamed_sem
 ```
 
 ---
 
-## Key Points for Exam
+## 4. Method B: Named Semaphore (`sem_open`) with Separate Processes
 
-- Race condition = result depends on unpredictable execution order.
-- Critical section = code accessing shared memory.
-- Only one process should be in critical section at a time.
-- Semaphore acts as a lock: `sem_wait()` before, `sem_post()` after.
-- Shared memory + semaphore = safe IPC between processes.
-- Unnamed semaphore or named semaphore can protect shared memory.
+When two **unrelated** processes (`writer.c` and `reader.c`) share memory via `ftok("/tmp", 65)`, use a **Named Semaphore** (`<fcntl.h>` + `<semaphore.h>`):
 
----
+```c
+// Include <fcntl.h> for O_CREAT!
+sem_t *sem = sem_open("/shm_counter_lock", O_CREAT, 0666, 1);
+if (sem == SEM_FAILED) { perror("sem_open"); return 1; }
 
-## Common Mistakes by Beginners
+sem_wait(sem);
+/* --- Safely read/update shared memory struct here --- */
+sem_post(sem);
 
-1. Forgetting `sem_post()` after `sem_wait()` — causes deadlock.
-2. Accessing shared memory without semaphore — race condition.
-3. Using same semaphore name but different processes without coordination.
-4. Not initializing shared memory counter to 0 before use.
-5. Forgetting to unlink named semaphore (`sem_unlink`) — it stays in system.
-
----
-
-## Real World Use in Software Engineering
-
-- **Banking:** Account balance in shared memory; semaphore ensures only one transaction updates at a time.
-- **Operating System:** Kernel data structures protected by semaphores/spinlocks.
-- **Multiplayer games:** Shared game state protected so multiple clients don't corrupt it.
-- **Embedded systems:** Sensor data shared between tasks; semaphore prevents inconsistent reads.
+sem_close(sem);
+sem_unlink("/shm_counter_lock");   // Only final cleanup process calls sem_unlink!
+```
+*(Remember: `sem_open` creates a **named** semaphore in `/dev/shm/`, while `sem_init` creates an **unnamed** semaphore in memory. Never mix `sem_open` with `sem_destroy`, or `sem_init` with `sem_close`!)*
 
 ---
 
-## Viva Questions
+## 5. What Happens If You Forget `sem_wait()` / `sem_post()`?
 
-1. What is race condition in shared memory?
-2. What is a critical section?
-3. How does a semaphore protect shared memory?
-4. What is the correct order: sem_wait, work, sem_post — or sem_post, work, sem_wait?
-5. What happens if two processes write to shared memory simultaneously without semaphore?
+| Mistake | Result |
+|---|---|
+| Omit `sem_wait()` / `sem_post()` | **Race condition:** Final counter drops unpredictably below `10` (`6`, `7`, `8`...) |
+| Call `sem_wait()` twice before `sem_post()` (or forget `sem_post()` on an early `return`) | **Deadlock:** All processes hang forever waiting for a token that never returns |
+| Use `sem_init(&global_sem, 1, 1)` on a regular global (NOT in `shm`) | **Broken sync:** `fork()` separates global memory via Copy-on-Write, so each child locks its own private semaphore! |
 
 ---
 
-## Quick Revision
+## 6. Viva Questions & Answers
 
-- Race condition = unpredictable result due to simultaneous access.
-- Critical section = shared memory access code.
-- `sem_wait()` = lock before entering.
-- `sem_post()` = unlock after leaving.
-- Protected shared memory = consistent, correct results.
-- Compile with `-lpthread` for semaphore support.
+1. **Why did placing `sem_t` inside `SharedState` work across `fork()`, whereas a normal global `sem_t` fails?**  
+   `fork()` gives each process private pages via Copy-on-Write; a normal global `sem_t` splits into separate copies on first `sem_wait()`. Placing `sem_t` inside `shmget()` shared memory ensures all processes operate on the exact same physical semaphore bytes.
+
+2. **What must `pshared` be set to in `sem_init()` when synchronizing multiple processes via shared memory?**  
+   Non-zero (e.g., `1`). Passing `0` tells POSIX the semaphore is thread-only within a single process.
+
+3. **Why is `IPC_PRIVATE` useful with `shmget()` in `fork()` programs?**  
+   `IPC_PRIVATE` creates a fresh anonymous shared-memory segment guaranteed not to collide with any existing `ftok()` key, ideal when parent and forked children share the returned `shmid`.
+
+4. **Which header is mandatory for `O_CREAT` in `sem_open()`?**  
+   `<fcntl.h>` (alongside `<semaphore.h>`).
+
+5. **What happens if a process crashes (e.g., `SIGKILL`) while holding a POSIX semaphore lock inside its Critical Section?**  
+   Unlike System V semaphores with `SEM_UNDO`, POSIX semaphores do **not** automatically release on crash — remaining processes will deadlock unless recovery/timeouts (`sem_timedwait`) are implemented.
+
+---
+
+## 7. Quick Revision Cheat Sheet
+
+- **Race condition:** Concurrent R/W without lock → lost updates.
+- **Unnamed sem + SHM:** Put `sem_t` inside shared struct + `sem_init(&shm->lock, 1, 1)`.
+- **Named sem + SHM:** `sem_open("/name", O_CREAT, 0666, 1)` (`<fcntl.h>`) + `sem_close` + `sem_unlink`.
+- **Compile:** `gcc file.c -o file -pthread`.

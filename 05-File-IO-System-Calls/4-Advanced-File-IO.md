@@ -1,229 +1,164 @@
-# 4. Advanced File I/O (lseek, stat, errno, perror, pipe)
+# 4. Advanced File I/O: `lseek()`, `stat()`, `errno` & `pipe()`
 
-## lseek() — Move File Position
+## 1. `lseek()` — Repositioning File Offset (`<unistd.h>`)
 
-`lseek()` is used to move the read/write position (offset) in a file without reading or writing data.
+Every open file in the Open File Table has a current byte offset. `lseek()` moves this offset without reading or writing data (for random access).
 
-### Syntax:
 ```c
-#include <unistd.h>
 #include <sys/types.h>
+#include <unistd.h>
 
 off_t lseek(int fd, off_t offset, int whence);
 ```
 
-### `whence` values:
+| `whence` | Reference Point | Common Exam Idiom |
+|---|---|---|
+| `SEEK_SET` | Start of file (`0 + offset`) | `lseek(fd, 0, SEEK_SET)` → rewind to start |
+| `SEEK_CUR` | Current offset (`curr + offset`) | `lseek(fd, 0, SEEK_CUR)` → query current position |
+| `SEEK_END` | End of file (`size + offset`) | `lseek(fd, 0, SEEK_END)` → get file size in bytes |
 
-| Value | Meaning |
-|-------|---------|
-| `SEEK_SET` | From beginning of file |
-| `SEEK_CUR` | From current position |
-| `SEEK_END` | From end of file |
-
-### Return Value:
-- New file position on success.
-- `-1` on error.
+### Exam Facts about `lseek()`
+1. **Cannot seek on pipes, FIFOs, or sockets:** Calling `lseek()` on a pipe returns `-1` and sets `errno = ESPIPE` (*Illegal seek*).
+2. **File Holes (Sparse Files):** Seeking *past* the end of a file (`lseek(fd, 10000, SEEK_END)`) and calling `write()` creates a **hole** that reads back as zero bytes (`\0`) without necessarily consuming physical disk blocks!
 
 ---
 
-## stat() and fstat() — Get File Information
+## 2. `stat()`, `fstat()`, and `lstat()` — File Metadata (`<sys/stat.h>`)
 
-`stat()` gives information about a file by name.  
-`fstat()` gives information about an already open file descriptor.
-
-### Syntax:
 ```c
 #include <sys/stat.h>
 
-int stat(const char *path, struct stat *buf);
-int fstat(int fd, struct stat *buf);
+int stat(const char *path, struct stat *buf);     // By path; FOLLOWS symbolic links
+int fstat(int fd, struct stat *buf);              // By already-open file descriptor
+int lstat(const char *path, struct stat *buf);    // By path; inspects the SYMLINK ITSELF!
 ```
 
-### Common fields in `struct stat`:
-
-| Field | Meaning |
-|-------|---------|
-| `st_size` | File size in bytes |
-| `st_mode` | File type and permissions |
-| `st_ino` | Inode number |
-| `st_mtime` | Last modification time |
-| `st_uid` | Owner user ID |
-| `st_gid` | Owner group ID |
+### Decoding `struct stat` (Especially `st_mode` Macros!)
+| Field / Macro | What It Gives |
+|---|---|
+| `buf.st_size` | File size in bytes (`off_t` — cast to `(long long)` with `%lld` or `(long)` with `%ld`) |
+| `buf.st_ino` | Inode number (unique per filesystem) |
+| `buf.st_nlink` | Number of hard links pointing to this inode |
+| `S_ISREG(buf.st_mode)` | Non-zero if **Regular file** |
+| `S_ISDIR(buf.st_mode)` | Non-zero if **Directory** |
+| `S_ISLNK(buf.st_mode)` | Non-zero if **Symbolic link** (from `lstat`) |
+| `buf.st_mode & 0777` | Lower 9 permission bits (`rwxrwxrwx`), or check `S_IRUSR`, `S_IWUSR`, `S_IXUSR` |
 
 ---
 
-## errno and perror() — Error Handling
+## 3. `errno`, `perror()`, and `strerror()` — Proper Error Reporting
 
-When a system call fails, it sets a global variable `errno` to indicate what went wrong.
+When a POSIX system call fails, it returns `-1` (or `NULL`/`SEM_FAILED`) and sets the thread-local variable **`errno`** (`<errno.h>`).
 
-`perror()` prints a human-readable error message based on `errno`.
+- `perror("context");` (`<stdio.h>`) prints `"context: <human error description>\n"` to `stderr`.
+- `strerror(errno)` (`<string.h>`) returns the error string so you can use it with `fprintf(stderr, ...)`.
 
-### Syntax:
-```c
-#include <errno.h>
-#include <stdio.h>
-
-extern int errno;
-
-void perror(const char *message);
-```
-
-### Example:
-```c
-fd = open("nonexistent.txt", O_RDONLY);
-if (fd == -1) {
-    perror("open");   // prints: open: No such file or directory
-}
-```
+> **Critical Exam Rule:**
+> 1. **Never check `errno` without checking the syscall return value first!** Successful syscalls do **NOT** reset `errno` back to `0` — it could hold a stale error from an earlier call!
+> 2. Save `int saved = errno;` if you call anything else (like `close()` or `printf()`) before `perror()`, because those calls can overwrite `errno`!
 
 ---
 
-## pipe() — Inter-Process Communication
+## 4. `pipe()` — Unidirectional Parent-Child IPC (`<unistd.h>`)
 
-A **pipe** is a way for two related processes (usually parent and child) to communicate with each other.
+`pipe(int fd[2])` creates an in-kernel FIFO buffer accessible via **two** descriptors:
+- **`fd[0]`** = **Read end**
+- **`fd[1]`** = **Write end**
 
-### Syntax:
-```c
-#include <unistd.h>
-
-int pipe(int fd[2]);
+```
+Parent Process                        Child Process
+  close(fd[0]);  (unused read end)      close(fd[1]);  (unused write end)
+  write(fd[1], ...) ───▶ [ Kernel Pipe Buffer ] ───▶ read(fd[0], ...)
 ```
 
-- `fd[0]`: read end of the pipe.
-- `fd[1]`: write end of the pipe.
+### Why Closing Unused Ends Is Mandatory!
+If the Parent forgets `close(fd[1])` in a child-to-parent pipe (or vice-versa), the reader **never sees EOF (`0`)** and **blocks forever (deadlock)**, because the kernel only sends EOF when **ALL** copies of the write-end `fd[1]` across all processes are closed!
 
-Data written to `fd[1]` can be read from `fd[0]`. It is FIFO (First In, First Out).
-
----
-
-## Example Code: lseek + stat + pipe
-
+### Complete Working Example: `stat()` + `lseek()` + `pipe()` Across `fork()` (Fixed!)
 ```c
 #include <stdio.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <errno.h>
 #include <string.h>
 
-int main() {
-    int fd;
-    struct stat file_info;
-    char buffer[50];
+int main(void) {
+    /* --- Part A: fstat() and lseek() on a regular file --- */
+    int fd = open("demo.txt", O_RDWR | O_CREAT | O_TRUNC, 0644);
+    if (fd == -1) { perror("open"); return 1; }
 
-    // Open file
-    fd = open("demo.txt", O_RDONLY);
-    if (fd == -1) {
-        perror("open failed");
-        return 1;
-    }
+    const char *sample = "Hello Systems Programming!";
+    write(fd, sample, strlen(sample));
 
-    // Get file info with fstat
-    if (fstat(fd, &file_info) == -1) {
-        perror("fstat failed");
-        close(fd);
-        return 1;
-    }
+    struct stat info;
+    if (fstat(fd, &info) == -1) { perror("fstat"); close(fd); return 1; }
+    printf("Regular file? %s | Size via fstat = %ld bytes\n",
+           S_ISREG(info.st_mode) ? "Yes" : "No", (long)info.st_size);
 
-    printf("File size: %ld bytes\n", (long)file_info.st_size);
-
-    // Use lseek to move to end and find size
     off_t end = lseek(fd, 0, SEEK_END);
-    printf("End position (file size via lseek): %ld\n", (long)end);
+    printf("Size via lseek = %ld bytes\n", (long)end);
 
-    // Move back to beginning
-    lseek(fd, 0, SEEK_SET);
-
-    // Read first 10 bytes
-    ssize_t r = read(fd, buffer, 10);
-    if (r == -1) {
-        perror("read failed");
-        close(fd);
-        return 1;
+    lseek(fd, 0, SEEK_SET);   // rewind to beginning before reading!
+    char fbuf[16];
+    ssize_t n = read(fd, fbuf, 5);
+    if (n > 0) {
+        fbuf[n] = '\0';       // MUST null-terminate!
+        printf("First 5 bytes: %s\n", fbuf);
     }
-    buffer[r] = '\0';
-    printf("First 10 bytes: %s\n", buffer);
-
     close(fd);
 
-    // Example of pipe
-    int pipefd[2];
-    if (pipe(pipefd) == -1) {
-        perror("pipe failed");
-        return 1;
+    /* --- Part B: pipe() communication between Parent and Child --- */
+    int pfd[2];
+    if (pipe(pfd) == -1) { perror("pipe"); return 1; }
+
+    pid_t pid = fork();
+    if (pid == 0) {
+        close(pfd[1]);        // Child only reads -> close write end!
+        char rbuf[64];
+        ssize_t r = read(pfd[0], rbuf, sizeof(rbuf) - 1);
+        if (r > 0) {
+            rbuf[r] = '\0';   // Safe null-termination!
+            printf("Child received via pipe: %s\n", rbuf);
+        }
+        close(pfd[0]);
+        _exit(0);
+    } else if (pid > 0) {
+        close(pfd[0]);        // Parent only writes -> close read end!
+        const char *msg = "Message from Parent!";
+        write(pfd[1], msg, strlen(msg));
+        close(pfd[1]);        // Closing write end sends EOF to child!
+        wait(NULL);
     }
-
-    const char *msg = "Hello through pipe!";
-    write(pipefd[1], msg, strlen(msg));
-
-    char read_msg[50];
-    read(pipefd[0], read_msg, sizeof(read_msg));
-    printf("Received from pipe: %s\n", read_msg);
-
-    close(pipefd[0]);
-    close(pipefd[1]);
-
     return 0;
 }
 ```
 
-### Output:
-```
-File size: 35 bytes
-End position (file size via lseek): 35
-First 10 bytes: Hello, th
-Received from pipe: Hello through pipe!
-```
-*(File size depends on what was written to demo.txt earlier)*
+---
+
+## 5. Viva Questions & Answers
+
+1. **What is the difference between `stat()`, `fstat()`, and `lstat()`?**  
+   `stat()` inspects a file by path (following symlinks to their target). `fstat()` inspects an already-open file descriptor. `lstat()` inspects a symbolic link file itself instead of following it.
+
+2. **Can `lseek()` be used on a pipe or FIFO?**  
+   No. Pipes and FIFOs are sequential byte streams, not seekable files; `lseek()` fails with `-1` and sets `errno` to `ESPIPE`.
+
+3. **Why should you never test `if (errno != 0)` to detect whether a syscall succeeded?**  
+   Successful system calls do not reset `errno` to `0`, so `errno` might retain an error code from an earlier unrelated call. Always test the syscall return value (`== -1`) first.
+
+4. **Why must you close the unused end of a `pipe()` in both parent and child?**  
+   Because `read()` on a pipe only returns `0` (EOF) after *every* process holding a descriptor to the write end (`fd[1]`) closes it. Leaving unused write ends open causes readers to hang indefinitely.
+
+5. **What happens if a process writes to a pipe whose read end (`fd[0]`) is completely closed?**  
+   The kernel sends **`SIGPIPE`** to the writing process (which kills it by default), or if `SIGPIPE` is ignored/handled, `write()` returns `-1` with `errno = EPIPE`.
 
 ---
 
-## Key Points for Exam
+## 6. Quick Revision Cheat Sheet
 
-- `lseek()` moves file offset without reading/writing.
-- `SEEK_SET`, `SEEK_CUR`, `SEEK_END` are position references.
-- `stat()` by filename; `fstat()` by file descriptor.
-- `st_size` gives file size in bytes.
-- `errno` stores error code when system calls fail.
-- `perror()` prints readable error message.
-- `pipe()` creates one-way communication between processes.
-- `pipefd[0]` = read end, `pipefd[1]` = write end.
-
----
-
-## Common Mistakes by Beginners
-
-1. Forgetting to include `<sys/stat.h>` for `stat`/`fstat`.
-2. Not checking return value of `lseek()` — can be `-1`.
-3. Using `perror()` without a meaningful message string.
-4. Closing wrong end of pipe or closing both ends before reading/writing.
-5. Thinking `stat()` works on an open fd — use `fstat()` for that.
-
----
-
-## Real World Use in Software Engineering
-
-- **lseek:** Database systems jump to specific records without reading whole file.
-- **stat:** File managers show file size, permissions, modification date.
-- **errno/perror:** Every professional C program checks errors and prints clear messages.
-- **pipe:** Shell pipes (`ls | grep txt`) use pipes internally. Parent-child communication in servers.
-
----
-
-## Viva Questions
-
-1. What is the purpose of `lseek()`?
-2. What is the difference between `stat()` and `fstat()`?
-3. What does `errno` store?
-4. What is the difference between read end and write end of a pipe?
-5. Can a pipe be used between unrelated processes? (Generally no, unless using named pipes/FIFOs)
-
----
-
-## Quick Revision
-
-- `lseek(fd, offset, whence)` — move file position.
-- `stat(path, &buf)` / `fstat(fd, &buf)` — file info.
-- `errno` = error code; `perror(msg)` = print error.
-- `pipe(fd[2])` — fd[0] read, fd[1] write.
-- Headers: `<unistd.h>`, `<sys/stat.h>`, `<errno.h>`, `<fcntl.h>`.
+- **`lseek(fd, off, SEEK_SET | SEEK_CUR | SEEK_END)`** — moves offset; fails on pipes (`ESPIPE`).
+- **`stat`/`fstat`/`lstat`:** `st_size`, `S_ISREG(st_mode)`, `S_ISDIR(st_mode)`.
+- **`errno` rule:** Check `ret == -1` FIRST, then call `perror()`.
+- **`pipe(pfd)`:** `pfd[0]` read, `pfd[1]` write; always close unused ends & null-terminate `read()` buffer!

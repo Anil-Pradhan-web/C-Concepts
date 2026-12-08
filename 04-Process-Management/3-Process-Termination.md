@@ -1,203 +1,155 @@
-# 3. Process Termination
+# 3. Process Termination, `atexit()`, Zombies & Orphans
 
-## Process Termination
+## 1. The 8 Ways a Process Can Terminate
 
-A process ends when it finishes execution or is terminated. This is called **process termination**.
-
-Ways a process can terminate:
-1. Returns from `main()`.
-2. Calls `exit()` function.
-3. Calls `_Exit()` or `_exit()` function.
-4. Receives a signal (like `SIGKILL`, `SIGTERM`).
-5. Is killed by the operating system.
-
----
-
-## Prototype of exit(), _Exit() and _exit()
-
-All three are declared in `<stdlib.h>` (for `exit`) or `<unistd.h>` (for `_exit`, `_Exit`).
-
-| Function | Header | Description |
-|----------|--------|-------------|
-| `exit(status)` | `<stdlib.h>` | Normal termination, runs cleanup functions registered with `atexit()` |
-| `_Exit(status)` | `<stdlib.h>` | Quick termination, does NOT run `atexit` functions |
-| `_exit(status)` | `<unistd.h>` | Quick termination (POSIX), does NOT run `atexit` functions |
-
-### Syntax:
-```c
-exit(0);          // successful termination
-exit(1);          // error termination
-_Exit(0);         // immediate termination
-_exit(0);         // immediate termination
-```
+| Normal Termination (5 ways) | Abnormal Termination (3 ways) |
+|---|---|
+| 1. `return` from `main()` | 6. Calling `abort()` (generates `SIGABRT`) |
+| 2. Calling `exit(status)` | 7. Receiving a fatal signal (`SIGKILL`, `SIGSEGV`, `SIGTERM`) |
+| 3. Calling `_exit(status)` or `_Exit(status)` | 8. Cancellation of the last thread (POSIX threads) |
+| 4. Last thread returns from its start routine | |
+| 5. Last thread calls `pthread_exit()` | |
 
 ---
 
-## Difference between exit(), _Exit() and _exit()
+## 2. `exit()` vs `_Exit()` vs `_exit()` (Exact Headers & Behavior!)
 
-| Feature | `exit()` | `_Exit()` / `_exit()` |
-|---------|----------|----------------------|
-| Runs `atexit` functions | Yes | No |
-| Flushes stdio buffers | Yes | No |
-| Speed | Slower (cleanup first) | Faster (immediate) |
-| Use case | Normal program end | After `fork()` in child, or emergency exit |
+| Function | Standard & Header | Runs `atexit()` Handlers? | Flushes `stdio` Buffers (`printf`) & Closes Streams? | Best Use Case |
+|---|---|---|---|---|
+| `exit(status)` | ISO C (`<stdlib.h>`) | **Yes** (in LIFO reverse order) | **Yes** | Normal program termination |
+| `_Exit(status)` | ISO C99 (`<stdlib.h>`) | **No** | **No** | Immediate exit in portable C |
+| `_exit(status)` | POSIX (`<unistd.h>`) | **No** | **No** | **Inside child after `fork()`** and inside signal handlers |
+
+> **Why Child Processes Should Use `_exit()` After `fork()` (Classic Trap!):**  
+> If a parent has unflushed `printf` data in `stdout` buffer and a forked child fails (e.g., `exec` fails) and calls `exit()`, the child flushes a duplicate copy of the parent's `stdout` buffer AND runs the parent's `atexit` cleanup functions! Calling `_exit()` terminates immediately without touching user-space buffers.
 
 ---
 
-## Example Code: exit() vs _exit()
+## 3. Cleanup Registration with `atexit()` (`<stdlib.h>`)
+
+`atexit()` registers up to at least 32 cleanup functions that execute automatically in **LIFO (Last-In, First-Out)** order when `main()` returns or `exit()` is called:
 
 ```c
 #include <stdio.h>
 #include <stdlib.h>
+
+void cleanup1(void) { printf("1st registered -> runs LAST\n"); }
+void cleanup2(void) { printf("2nd registered -> runs FIRST\n"); }
+
+int main(void) {
+    if (atexit(cleanup1) != 0 || atexit(cleanup2) != 0) {
+        fprintf(stderr, "atexit registration failed\n");
+        return 1;
+    }
+
+    printf("Main finishing...\n");
+    exit(0);   // If _exit(0) were called here, NEITHER cleanup function would run!
+}
+```
+**Output:**
+```
+Main finishing...
+2nd registered -> runs FIRST
+1st registered -> runs LAST
+```
+
+---
+
+## 4. Zombie Process (`Z` State) — Theory + Runnable Code
+
+### What is a Zombie?
+When a child process terminates, the kernel releases its RAM/memory, **but keeps its PCB entry (PID + exit status) in the process table** until the parent reads it via `wait()` / `waitpid()`. During that window, the child is a **Zombie (`Z` / `<defunct>`)**.
+
+- **Can `kill -9` kill a Zombie?** **No!** It is already dead — there is no running process to kill! Only the **parent** calling `wait()` (or the parent exiting so `init`/PID 1 reaps it) removes the Zombie entry.
+- **Why are Zombies bad?** Too many Zombies exhaust the OS PID table (`EAGAIN` on new `fork()`s).
+
+### Runnable Code: Creating & Observing a Zombie
+```c
+#include <stdio.h>
 #include <unistd.h>
+#include <sys/types.h>
 
-void cleanup() {
-    printf("Cleanup function ran!\n");
-}
+int main(void) {
+    pid_t pid = fork();
 
-int main() {
-    atexit(cleanup);   // register cleanup function
-
-    printf("Before exit\n");
-    exit(0);           // cleanup will run
-
-    // This part won't run because of exit above
-    // _exit(0);        // If used instead, cleanup would NOT run
+    if (pid == 0) {
+        printf("Child (%d) exiting immediately -> becoming Zombie!\n", (int)getpid());
+        _exit(0);
+    } else if (pid > 0) {
+        printf("Parent (%d) sleeping 15s WITHOUT calling wait()...\n", (int)getpid());
+        printf("Run `ps -el | grep Z` in another terminal to inspect!\n");
+        sleep(15);   // During these 15s, child is a Zombie!
+    }
     return 0;
 }
 ```
 
-### Output (with exit()):
-```
-Before exit
-Cleanup function ran!
-```
-
 ---
 
-## atexit() Function
+## 5. Orphan Process — Theory + Runnable Code
 
-`atexit()` registers a function that will be called automatically when the program terminates normally via `exit()`.
+### What is an Orphan?
+When a **parent terminates while its child is still running**, the living child becomes an **Orphan**. The kernel automatically re-parents the child to `init` (PID `1`) (or a systemd subreaper on modern Linux desktops), which automatically `wait()`s on it when it finishes so it never becomes a permanent zombie.
 
-### Syntax:
-```c
-int atexit(void (*func)(void));
-```
-
-It returns `0` on success, non-zero on failure.
-
-You can register multiple functions — they run in **reverse order** of registration (LIFO).
-
-### Example Code: atexit()
-
+### Runnable Code: Creating an Orphan
 ```c
 #include <stdio.h>
-#include <stdlib.h>
+#include <unistd.h>
+#include <sys/types.h>
 
-void bye1() {
-    printf("Goodbye 1\n");
-}
+int main(void) {
+    pid_t pid = fork();
 
-void bye2() {
-    printf("Goodbye 2\n");
-}
-
-int main() {
-    atexit(bye1);
-    atexit(bye2);
-
-    printf("Main function ending...\n");
-    exit(0);
-
+    if (pid > 0) {
+        printf("Parent (%d) exiting right now!\n", (int)getpid());
+        _exit(0);   // Parent dies first
+    } else if (pid == 0) {
+        printf("Child (%d): Original PPID = %d\n", (int)getpid(), (int)getppid());
+        sleep(2);   // Wait for parent to exit
+        printf("Child (%d): After parent died, New PPID = %d (re-parented!)\n",
+               (int)getpid(), (int)getppid());
+        _exit(0);
+    }
     return 0;
 }
 ```
 
-### Output:
-```
-Main function ending...
-Goodbye 2
-Goodbye 1
-```
-*(Notice: bye2 ran first because it was registered last — LIFO order)*
+---
+
+## 6. Zombie vs Orphan Summary
+
+| Feature | Zombie Process | Orphan Process |
+|---|---|---|
+| **Who died first?** | **Child** died; Parent still alive | **Parent** died; Child still running |
+| **Process state** | Dead (`Z` / `<defunct>`), keeps PCB slot | Alive (`R` / `S`), keeps running normally |
+| **Who adopts/reaps?** | Waits for Parent to call `wait()`/`waitpid()` | Adopted by `init` / `systemd` subreaper |
+| **Impact if ignored** | Wastes PID slots in process table | Harmless (adopted process automatically reaps it) |
 
 ---
 
-## ZOMBIE Process
+## 7. Viva Questions & Answers
 
-A **Zombie process** is a process that has completed execution but still has an entry in the process table. This happens when:
+1. **What is the difference between `exit()` and `_exit()`?**  
+   `exit()` (`<stdlib.h>`) is a C library function that executes `atexit()` handlers and flushes all `stdio` buffers before terminating. `_exit()` (`<unistd.h>`) is a direct system call wrapper that terminates immediately without flushing user-space buffers or running `atexit()`.
 
-- The child process has terminated.
-- But the parent has not yet called `wait()` to read the child's exit status.
+2. **In what order do multiple `atexit()` callbacks execute?**  
+   In **LIFO (Last-In, First-Out)** reverse order of registration.
 
-The child becomes a "zombie" — it is dead but not yet removed from the process table.
+3. **Why can't you kill a Zombie process using `kill -9 <pid>`?**  
+   Because a Zombie is already terminated; signals cannot kill a dead process. You must make the parent call `wait()`/`waitpid()`, or terminate the parent so `init` adopts and reaps the zombie.
 
-You can see zombies using `ps` command in Linux — they show state `Z`.
+4. **How do you prevent Zombie processes in a real server?**  
+   Either call `waitpid(-1, NULL, WNOHANG)` inside a loop (often inside a `SIGCHLD` handler), or set `signal(SIGCHLD, SIG_IGN)` (on POSIX/Linux).
 
----
-
-## ORPHAN Process
-
-An **Orphan process** is a process whose parent has terminated before it.
-
-- When a parent dies, the child is adopted by `init` process (PID 1) on Linux.
-- The orphan continues running with `init` as its new parent.
+5. **What happens to an Orphan process?**  
+   The OS kernel immediately re-parents it to `init` (PID 1) or the nearest subreaper, which collects its exit status once it finishes.
 
 ---
 
-## Difference between Zombie and Orphan
+## 8. Quick Revision Cheat Sheet
 
-| Zombie | Orphan |
-|--------|--------|
-| Child is dead, parent not calling `wait()` | Parent is dead, child still alive |
-| Entry remains in process table | Child is adopted by `init` |
-| Can be removed by parent calling `wait()` | Runs normally with new parent |
-
----
-
-## Key Points for Exam
-
-- `exit()` does cleanup and runs `atexit` functions.
-- `_Exit()` and `_exit()` terminate immediately without cleanup.
-- `atexit()` registers functions to run on normal exit (LIFO order).
-- Zombie = terminated but not yet waited by parent.
-- Orphan = parent died, child adopted by `init`.
-- A process can terminate by returning from `main()` or calling exit functions.
-
----
-
-## Common Mistakes by Beginners
-
-1. Thinking `_exit()` runs `atexit` functions — it does not.
-2. Forgetting that `atexit` functions run in reverse order.
-3. Not understanding zombie — child finished but still in `ps` output.
-4. Calling `exit()` in child after `fork()` without flushing buffers — data loss.
-
----
-
-## Real World Use in Software Engineering
-
-- Daemon processes use `exit()` to shut down cleanly and close files.
-- Servers use `_exit()` in child processes after `fork()` to avoid running parent's cleanup code.
-- `atexit()` is used to close log files, database connections, or release resources before program ends.
-- Monitoring tools detect zombie processes to find poorly written parent programs.
-
----
-
-## Viva Questions
-
-1. What is the difference between `exit()` and `_exit()`?
-2. What does `atexit()` do?
-3. What is a zombie process?
-4. What is an orphan process?
-5. In what order do `atexit` functions run?
-
----
-
-## Quick Revision
-
-- `exit()` = normal exit with cleanup.
-- `_Exit()` / `_exit()` = immediate exit, no cleanup.
-- `atexit()` = register cleanup functions (LIFO order).
-- Zombie = dead but waiting to be reaped by parent.
-- Orphan = parent dead, adopted by init (PID 1).
+- **`exit()`** (`<stdlib.h>`): flushes `stdio` + runs `atexit()` (LIFO).
+- **`_Exit()`** (`<stdlib.h>`) & **`_exit()`** (`<unistd.h>`): immediate exit, NO flush, NO `atexit()`.
+- **Zombie:** Child dead, Parent alive without `wait()` (`ps` shows `Z`).
+- **Orphan:** Parent dead, Child alive, adopted by PID 1 / subreaper.
+- **Child after `fork()`:** Always exit with `_exit()`, NOT `exit()`.

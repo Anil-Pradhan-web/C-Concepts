@@ -1,156 +1,122 @@
-# 4. Signals in Unix/Linux
+# 4. Signals in UNIX/Linux (`signal`, `sigaction` & Async-Signal Safety)
 
-## What is a Signal?
+## 1. What is a Signal?
 
-A **signal** is a notification sent by the operating system (or another process) to a process, indicating that an event has occurred.
-
-Signals are like interrupts for software. They can tell a process to terminate, pause, continue, or handle a specific event.
+A **signal** is an asynchronous software notification sent by the OS kernel, hardware exception, or another process (`kill()`) to interrupt a process and inform it of an event.
 
 ---
 
-## Common Signals
+## 2. Essential Signals Table (Exam & Viva Must-Know)
 
-| Signal | Number | Meaning | Default Action |
-|--------|--------|---------|----------------|
-| `SIGINT` | 2 | Interrupt from keyboard (Ctrl+C) | Terminate process |
-| `SIGSEGV` | 11 | Segmentation fault (invalid memory access) | Terminate + core dump |
-| `SIGTERM` | 15 | Termination request (gentle) | Terminate process |
-| `SIGKILL` | 9 | Force kill (cannot be caught/ignored) | Terminate immediately |
-| `SIGSTOP` | 19 | Stop process (cannot be caught/ignored) | Pause process |
-| `SIGCONT` | 18 | Continue stopped process | Resume process |
-| `SIGABRT` | 6 | Abort (from `abort()` function) | Terminate + core dump |
+| Signal | Number (Linux x86) | Trigger / Meaning | Default Action | Can Be Caught / Ignored? |
+|---|---|---|---|---|
+| `SIGINT` | 2 | Keyboard interrupt (`Ctrl+C`) | Terminate | Yes |
+| `SIGQUIT` | 3 | Keyboard quit (`Ctrl+\`) | Terminate + **core dump** | Yes |
+| `SIGABRT` | 6 | `abort()` called / failed `assert()` | Terminate + **core dump** | Yes |
+| **`SIGKILL`** | **9** | Force kill (`kill -9`) | Terminate immediately | **NO! Uncatchable & Unblockable** |
+| `SIGSEGV` | 11 | Invalid memory access (Segfault) | Terminate + **core dump** | Yes (though unsafe to resume) |
+| `SIGPIPE` | 13 | Write to broken pipe/socket (no reader) | Terminate | Yes |
+| `SIGTERM` | 15 | Polite termination request (`kill pid`) | Terminate | Yes (allows graceful shutdown!) |
+| `SIGCHLD` | 17 | Child process stopped or terminated | Ignore | Yes (used to reap Zombies!) |
+| **`SIGSTOP`** | **19** | Pause/suspend process (`Ctrl+Z` sends `SIGTSTP`) | Stop (pause) | **NO! Uncatchable & Unblockable** |
+| `SIGCONT` | 18 | Resume a stopped process | Continue | Yes |
+
+> **Exam #1 Fact:** **`SIGKILL` (9)** and **`SIGSTOP` (19)** can **NEVER** be caught, blocked, or ignored — ensuring the OS/admin can always terminate or pause a misbehaving process.
 
 ---
 
-## Handling Signals in C
+## 3. Async-Signal Safety — Why You Should NOT Call `printf()` or `malloc()` in Handlers!
 
-You can write a **signal handler** — a function that runs when a specific signal arrives.
+A signal can interrupt your program at **any random CPU instruction** — even while `main()` is halfway inside `printf()` or `malloc()` holding an internal `stdio`/heap lock!
 
-### Header:
-```c
-#include <signal.h>
-```
+If your signal handler also calls `printf()` or `malloc()`, it tries to grab the **same lock** that `main()` is holding → **instant self-deadlock** or heap corruption!
 
-### Function:
-```c
-void (*signal(int signum, void (*handler)(int)))(int);
-```
+### Safe Pattern Rules for Signal Handlers
+1. Only call **async-signal-safe** functions inside a handler (e.g., `write()`, `_exit()`, `waitpid()`). **Never call `printf()`, `malloc()`, `free()`, or `exit()`.**
+2. Best practice: Keep the handler tiny — just set a **`volatile sig_atomic_t`** flag, and let the main loop check the flag and print/clean up safely!
 
-### Simple Example: Catch Ctrl+C
+### Safe Example 1: Graceful Shutdown Flag (`sigaction` + `volatile sig_atomic_t`)
+*(Prefer `sigaction()` over legacy `signal()` because `sigaction()` has portable, consistent behavior across all UNIX systems and blocks the same signal while the handler runs.)*
 
 ```c
+#define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
 #include <signal.h>
 #include <unistd.h>
 
+volatile sig_atomic_t stop_requested = 0;
+
 void handle_sigint(int sig) {
-    printf("\nCaught Ctrl+C! Exiting safely...\n");
-    _exit(0);
+    (void)sig;
+    stop_requested = 1;   // Atomic write! Safe inside signal handler.
+    // If you MUST print inside a handler, use write() — NOT printf():
+    const char msg[] = "\n[Handler] Caught SIGINT!\n";
+    write(STDOUT_FILENO, msg, sizeof(msg) - 1);
 }
 
-int main() {
-    signal(SIGINT, handle_sigint);  // register handler
+int main(void) {
+    struct sigaction sa = {0};
+    sa.sa_handler = handle_sigint;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
 
-    while (1) {
-        printf("Running... (press Ctrl+C)\n");
+    if (sigaction(SIGINT, &sa, NULL) == -1) {
+        perror("sigaction");
+        return 1;
+    }
+
+    while (!stop_requested) {
+        printf("Server running... (press Ctrl+C)\n");
         sleep(1);
     }
 
-    return 0;
-}
-```
-
-### Output:
-```
-Running... (press Ctrl+C)
-Running... (press Ctrl+C)
-^C
-Caught Ctrl+C! Exiting safely...
-```
-
----
-
-## Important Rules
-
-1. **`SIGKILL` and `SIGSTOP` cannot be caught or ignored.** The kernel handles them directly.
-2. Signal handlers should be **simple and fast**. Do not call `printf()` or `malloc()` inside a handler (not async-signal-safe).
-3. Use `_exit()` instead of `exit()` inside signal handlers to avoid issues with stdio buffers.
-4. `volatile sig_atomic_t` is the safe type for variables shared between signal handler and main code.
-
----
-
-## Example: Using sig_atomic_t Flag
-
-```c
-#include <stdio.h>
-#include <signal.h>
-#include <unistd.h>
-
-volatile sig_atomic_t stop = 0;
-
-void handle_sigint(int sig) {
-    stop = 1;   // just set a flag
-}
-
-int main() {
-    signal(SIGINT, handle_sigint);
-
-    while (!stop) {
-        printf("Working...\n");
-        sleep(1);
-    }
-
-    printf("Graceful exit.\n");
+    printf("Main loop shutting down gracefully!\n");
     return 0;
 }
 ```
 
 ---
 
-## Key Points for Interview
+## 4. Sending Signals (`kill()` & `raise()`) & Reaping Zombies (`SIGCHLD`)
 
-- Signals are software interrupts.
-- `SIGINT` = Ctrl+C, `SIGSEGV` = memory error, `SIGTERM` = kill command, `SIGKILL` = force kill.
-- `SIGKILL` and `SIGSTOP` cannot be caught.
-- `signal()` registers a handler.
-- Signal handlers should be minimal; use flags (`volatile sig_atomic_t`) to communicate with main program.
-- Header: `<signal.h>`.
+- **Send signal to another process (`<signal.h>`):** `kill(pid, SIGTERM);` (`pid > 0` targets process; `kill(pid, 0)` checks if process exists without sending a signal!).
+- **Send signal to yourself:** `raise(SIGUSR1);`.
+- **Automatic Zombie Prevention (`SIGCHLD`, requires `<sys/wait.h>`):**
+  ```c
+  #include <sys/wait.h>
 
----
-
-## Common Mistakes
-
-1. Calling `printf()` inside a signal handler — unsafe, can deadlock.
-2. Trying to catch `SIGKILL` — not possible.
-3. Using normal `int` variable shared with handler — compiler may optimize it away; use `volatile sig_atomic_t`.
-4. Calling `exit()` inside handler — use `_exit()` instead.
+  void reap_children(int sig) {
+      (void)sig;
+      // Loop with WNOHANG because multiple simultaneous children produce ONE coalesced SIGCHLD!
+      while (waitpid(-1, NULL, WNOHANG) > 0) { }
+  }
+  ```
 
 ---
 
-## Real World Use
+## 5. Viva Questions & Answers
 
-- **Servers:** Catch `SIGTERM` to close database connections and shut down gracefully.
-- **Daemons:** Reload configuration on `SIGHUP` without restarting.
-- **CLI tools:** Handle Ctrl+C to clean up temp files before exiting.
-- **System programming:** Detect crashes (`SIGSEGV`) and log debug info.
+1. **Which two signals can never be caught, blocked, or ignored?**  
+   `SIGKILL` (9) and `SIGSTOP` (19).
+
+2. **What is the difference between `SIGTERM` (15) and `SIGKILL` (9)?**  
+   `SIGTERM` is a polite termination request that a process can catch via a signal handler to close files/DBs and clean up before exiting. `SIGKILL` is handled directly by the kernel and terminates the process instantly without running any cleanup code.
+
+3. **Why is calling `printf()` or `malloc()` inside a signal handler unsafe?**  
+   `printf()` and `malloc()` use global internal locks and shared buffers (non-reentrant). If a signal arrives while `main()` holds that lock, calling `printf()`/`malloc()` inside the handler causes a deadlock or data corruption. Use `write()`, `_exit()`, or set a `volatile sig_atomic_t` flag instead.
+
+4. **Why is `sigaction()` preferred over `signal()`?**  
+   Historical UNIX `signal()` semantics vary across OSes (e.g., some reset the handler back to `SIG_DFL` after one signal). `sigaction()` provides standardized POSIX behavior, lets you block extra signals via `sa_mask`, and supports restart flags (`SA_RESTART`).
+
+5. **What is `sig_atomic_t`, and why combine it with `volatile`?**  
+   `sig_atomic_t` is an integer type guaranteed to be read/written atomically in a single uninterruptible instruction (no half-updated torn values). `volatile` stops the compiler from caching it in a CPU register inside loops like `while (!stop)`.
 
 ---
 
-## Viva Questions
+## 6. Quick Revision Cheat Sheet
 
-1. What is a signal in Unix?
-2. Which signals cannot be caught or ignored?
-3. What is the difference between `SIGTERM` and `SIGKILL`?
-4. Why use `_exit()` instead of `exit()` in a signal handler?
-5. Which header file is needed for signals?
-
----
-
-## Quick Revision
-
-- Signal = OS notification to process.
-- `SIGINT` = Ctrl+C, `SIGSEGV` = crash, `SIGKILL` = unblockable kill.
-- `signal(sig, handler)` sets handler.
-- `SIGKILL`/`SIGSTOP` cannot be caught.
-- Use `volatile sig_atomic_t` for flags shared with handler.
-- Header: `<signal.h>`.
+- **Uncatchable:** `SIGKILL` (9) & `SIGSTOP` (19).
+- **Safe in handler:** `volatile sig_atomic_t` flag, `write()`, `_exit()`, `waitpid()`.
+- **UNSAFE in handler:** `printf()`, `malloc()`, `free()`, `exit()`.
+- **Modern registration:** `sigaction()` (`<signal.h>`).
+- **Reap zombies automatically:** `SIGCHLD` handler running `while (waitpid(-1, NULL, WNOHANG) > 0);`.

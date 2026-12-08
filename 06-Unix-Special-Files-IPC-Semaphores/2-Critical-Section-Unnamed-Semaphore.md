@@ -1,186 +1,201 @@
-# 2. Critical Section and Unnamed Semaphore
+# 2. Critical Section, Race Conditions & Unnamed Semaphores
 
-## What is a Critical Section?
+## 1. Race Condition & Critical Section Problem
 
-A **critical section** is a part of a program where shared resources (like variables, files, memory) are accessed.  
-If multiple processes or threads enter the critical section at the same time, data can get corrupted.
+When two threads or processes access **shared mutable data** concurrently and at least one is writing, the final outcome depends on arbitrary CPU scheduling — this bug is a **Race Condition**.
 
-### Example Problem:
-Two processes want to increment a shared counter:
-```c
-counter = counter + 1;
 ```
-If both read `counter = 5` at the same time, both write `6`, but the correct answer should be `7`.
+Why `counter++` is NOT atomic (3 separate CPU instructions):
+  Thread A: LOAD counter (5)  ──▶  [context switch!]
+                                     Thread B: LOAD counter (5) -> ADD 1 -> STORE (6)
+  Thread A: ADD 1 -> STORE (6)  <-- OVERWRITES B's update! Expected 7, got 6!
+```
+
+The segment of code accessing the shared resource is called the **Critical Section (CS)**.
+
+### The 3 Mandatory Criteria for Any Valid Critical Section Solution (OS Exam Must-Know!)
+1. **Mutual Exclusion:** At most **one** thread/process may execute inside the Critical Section at any instant.
+2. **Progress:** If no thread is in the CS and some threads want to enter, only threads outside the CS may decide who enters next, and this selection cannot be postponed indefinitely.
+3. **Bounded Waiting:** There must be an upper bound on how many times other threads can enter the CS after a thread has requested entry (prevents **starvation**).
 
 ---
 
-## Race Condition
+## 2. Semaphores: Theory & Operations
 
-When the output of a program depends on the unpredictable order in which processes execute, it is called a **race condition**.  
-This happens when there is no proper synchronization in the critical section.
+Invented by **Edsger Dijkstra**, a **semaphore** is an integer synchronization variable accessed strictly through two **atomic** operations:
 
----
+| Operation | Classic Names | POSIX Function | Atomic Effect |
+|---|---|---|---|
+| **Wait / Lock** | `P()`, `down()` | `sem_wait(&sem)` | If `value > 0`, decrements `value` and proceeds. If `value == 0`, **blocks** until `value > 0`. |
+| **Signal / Unlock** | `V()`, `up()` | `sem_post(&sem)` | Increments `value` and **wakes up** a waiting thread/process (if any). |
 
-## What is a Semaphore?
-
-A **semaphore** is a synchronization tool used to control access to a shared resource.  
-It is like a token or a key. A process must acquire the token before entering the critical section, and release it after leaving.
-
-If the token is not available, the process waits.
-
----
-
-## Semaphore Operations
-
-There are two main operations:
-
-| Operation | Other Name | What it does |
-|-----------|------------|--------------|
-| `wait()` | `P()`, `down()` | Decrements semaphore. If value < 0, process blocks (waits). |
-| `post()` | `V()`, `up()` | Increments semaphore. Wakes up a waiting process if any. |
+### Binary Semaphore vs Counting Semaphore vs Mutex
+- **Binary Semaphore:** Initialized to `1` (`0` or `1` states) — enforces **Mutual Exclusion** (acts like a lock).
+- **Counting Semaphore:** Initialized to `N > 1` — tracks **`N` identical resources** (e.g., 5 empty buffer slots, 10 DB connections).
+- **Semaphore vs Mutex (Important Viva Trap!):**
+  - A **Mutex** has **strict ownership**: only the thread that locked it may unlock it.
+  - A **Semaphore** has **no ownership**: Thread/Process A can call `sem_wait()` and Thread/Process B can call `sem_post()` (crucial for signaling/Producer-Consumer!).
 
 ---
 
-## Unnamed Semaphore
+## 3. POSIX Unnamed Semaphores (`<semaphore.h>`)
 
-An **unnamed semaphore** (also called memory-based semaphore) exists in memory and is shared between threads or related processes (like parent-child after fork).
-
-It is not stored as a file on disk.
-
-### Header:
 ```c
 #include <semaphore.h>
+
+int sem_init(sem_t *sem, int pshared, unsigned int value);
+int sem_wait(sem_t *sem);
+int sem_trywait(sem_t *sem);   // Non-blocking: returns -1 (errno = EAGAIN) if 0
+int sem_post(sem_t *sem);
+int sem_destroy(sem_t *sem);
 ```
 
-### Functions:
-
-| Function | Purpose |
-|----------|---------|
-| `sem_init()` | Initialize the semaphore |
-| `sem_wait()` | Wait (decrement) |
-| `sem_post()` | Post (increment) |
-| `sem_destroy()` | Destroy the semaphore |
+### CRITICAL Exam Trap: The `pshared` Argument in `sem_init()`!
+| `pshared` Value | Where Used | Where `sem_t` Must Live in Memory |
+|---|---|---|
+| **`0`** | Between **threads** of the SAME process | Global variable or `malloc` heap |
+| **`!= 0` (e.g., `1`)** | Between **different processes** (parent & child after `fork()`) | **MUST live in Shared Memory (`shmget`/`mmap`)!** Putting `sem_t` in a normal global fails after `fork()` because Copy-on-Write separates parent and child memory! |
 
 ---
 
-## Example Code: Unnamed Semaphore (Protected Counter)
-
-This program uses two threads (using `pthread`) to increment a shared counter safely using an unnamed semaphore.
+## 4. Example 1: Protecting Shared Counter Between Threads (`pshared = 0`)
 
 ```c
 #include <stdio.h>
 #include <pthread.h>
 #include <semaphore.h>
-#include <unistd.h>
 
-sem_t mutex;       // unnamed semaphore
+sem_t lock;
 int shared_counter = 0;
 
-void *thread_function(void *arg) {
-    int i;
-    for (i = 0; i < 5; i++) {
-        sem_wait(&mutex);    // enter critical section
-
+void *worker(void *arg) {
+    (void)arg;
+    for (int i = 0; i < 100000; i++) {
+        sem_wait(&lock);       // Enter Critical Section
         shared_counter++;
-        printf("Thread %s: counter = %d\n", (char *)arg, shared_counter);
-
-        sem_post(&mutex);    // leave critical section
-        sleep(1);
+        sem_post(&lock);       // Leave Critical Section
     }
     return NULL;
 }
 
-int main() {
+int main(void) {
     pthread_t t1, t2;
+    sem_init(&lock, 0, 1);     // pshared = 0 (threads), initial value = 1 (binary)
 
-    sem_init(&mutex, 0, 1);   // initialize semaphore with value 1
-
-    pthread_create(&t1, NULL, thread_function, "A");
-    pthread_create(&t2, NULL, thread_function, "B");
+    pthread_create(&t1, NULL, worker, NULL);
+    pthread_create(&t2, NULL, worker, NULL);
 
     pthread_join(t1, NULL);
     pthread_join(t2, NULL);
 
-    sem_destroy(&mutex);
-
-    printf("Final counter = %d\n", shared_counter);
+    sem_destroy(&lock);
+    printf("Final counter = %d (guaranteed 200000!)\n", shared_counter);
     return 0;
 }
 ```
-
-### Output:
-```
-Thread A: counter = 1
-Thread B: counter = 2
-Thread A: counter = 3
-Thread B: counter = 4
-Thread A: counter = 5
-Thread B: counter = 6
-Thread A: counter = 7
-Thread B: counter = 8
-Thread A: counter = 9
-Thread B: counter = 10
-Final counter = 10
-```
-*(Without semaphore, counter might be less than 10 due to race condition)*
-
----
-
-## Compiling with Semaphore and Pthread
-
+Compile with:
 ```bash
-gcc program.c -o program -lpthread
+gcc -Wall -Wextra counter.c -o counter -pthread
 ```
 
 ---
 
-## Key Points for Exam
+## 5. Example 2: Producer–Consumer Bounded Buffer (Classic Exam Problem!)
 
-- Critical section = part accessing shared resources.
-- Race condition = output depends on execution order.
-- Semaphore = synchronization tool (token/key system).
-- `sem_wait()` = decrement, may block.
-- `sem_post()` = increment, may wake waiting process.
-- Unnamed semaphore lives in memory, shared between threads/related processes.
-- `sem_init()` initializes, `sem_destroy()` cleans up.
-- Binary semaphore has value 0 or 1 (acts like a lock).
+Shows **both** types of semaphores working together:
+- `empty` (**Counting**, init = `BUF_SIZE`): counts free slots; blocks Producer when buffer is full.
+- `full` (**Counting**, init = `0`): counts filled slots; blocks Consumer when buffer is empty.
+- `mutex` (**Binary**, init = `1`): protects the buffer array itself.
+
+```c
+#include <stdio.h>
+#include <pthread.h>
+#include <semaphore.h>
+
+#define BUF_SIZE 5
+#define ITEMS    8
+
+int buffer[BUF_SIZE];
+int in = 0, out = 0;
+
+sem_t empty_slots, full_slots, buf_mutex;
+
+void *producer(void *arg) {
+    (void)arg;
+    for (int item = 1; item <= ITEMS; item++) {
+        sem_wait(&empty_slots);   // Wait for an empty slot (ORDER MATTERS!)
+        sem_wait(&buf_mutex);     // Lock buffer
+
+        buffer[in] = item;
+        printf("Produced %d at index %d\n", item, in);
+        in = (in + 1) % BUF_SIZE;
+
+        sem_post(&buf_mutex);     // Unlock buffer
+        sem_post(&full_slots);    // Signal 1 more full item
+    }
+    return NULL;
+}
+
+void *consumer(void *arg) {
+    (void)arg;
+    for (int i = 0; i < ITEMS; i++) {
+        sem_wait(&full_slots);    // Wait for an item
+        sem_wait(&buf_mutex);     // Lock buffer
+
+        int item = buffer[out];
+        printf("  Consumed %d from index %d\n", item, out);
+        out = (out + 1) % BUF_SIZE;
+
+        sem_post(&buf_mutex);     // Unlock buffer
+        sem_post(&empty_slots);   // Signal 1 more empty slot
+    }
+    return NULL;
+}
+
+int main(void) {
+    pthread_t p, c;
+    sem_init(&empty_slots, 0, BUF_SIZE);
+    sem_init(&full_slots, 0, 0);
+    sem_init(&buf_mutex, 0, 1);
+
+    pthread_create(&p, NULL, producer, NULL);
+    pthread_create(&c, NULL, consumer, NULL);
+    pthread_join(p, NULL);
+    pthread_join(c, NULL);
+
+    sem_destroy(&empty_slots);
+    sem_destroy(&full_slots);
+    sem_destroy(&buf_mutex);
+    return 0;
+}
+```
+> **Deadlock Trap in Producer–Consumer:** Never put `sem_wait(&buf_mutex)` *before* `sem_wait(&empty_slots)`! If the buffer is full and Producer grabs `buf_mutex` first then blocks on `empty_slots`, Consumer can never grab `buf_mutex` to empty a slot — instant **deadlock**!
 
 ---
 
-## Common Mistakes by Beginners
+## 6. Viva Questions & Answers
 
-1. Forgetting to call `sem_post()` after `sem_wait()` — causes deadlock.
-2. Not initializing semaphore with `sem_init()` before use.
-3. Using `sem_wait()` without protecting shared variable — race condition remains.
-4. Forgetting to link `-lpthread` when compiling.
-5. Destroying semaphore while threads are still using it.
+1. **What are the three requirements a valid Critical Section solution must satisfy?**  
+   **Mutual Exclusion** (one at a time), **Progress** (no indefinite delay when CS is free), and **Bounded Waiting** (no starvation).
 
----
+2. **What happens if you pass `pshared = 1` to `sem_init(&s, 1, 1)` on a regular global variable `sem_t s` across `fork()`?**  
+   It will **fail to synchronize**! Because `fork()` gives parent and child separate virtual pages (Copy-on-Write), each modifies its own copy of `s`. For inter-process sharing, `sem_t` *must* be allocated in shared memory (`shmget`/`mmap`).
 
-## Real World Use in Software Engineering
+3. **What is the difference between a binary semaphore and a mutex?**  
+   A mutex enforces **ownership** (the same thread that locks it must unlock it, and supports priority inheritance), whereas a semaphore is a signaling counter without ownership (one thread/process can wait and another can post).
 
-- **Database systems:** Multiple users cannot write to same record at once.
-- **Operating systems:** Printer spooler allows only one process to print at a time.
-- **Banking systems:** Two people cannot withdraw from same account simultaneously.
-- **Web servers:** Limit number of concurrent database connections using semaphore.
+4. **In Producer–Consumer, why does swapping `sem_wait(&empty)` and `sem_wait(&mutex)` cause a deadlock?**  
+   If the producer locks `mutex` while the buffer is full and then blocks waiting on `empty`, the consumer cannot acquire `mutex` to remove an item and signal `empty`, freezing both threads permanently.
 
----
-
-## Viva Questions
-
-1. What is a critical section?
-2. What is a race condition?
-3. What is the difference between `sem_wait()` and `sem_post()`?
-4. What is an unnamed semaphore?
-5. What value should a binary semaphore be initialized with? (1)
+5. **What does `sem_trywait()` do compared to `sem_wait()`?**  
+   `sem_wait()` puts the caller to sleep if the semaphore value is `0`, whereas `sem_trywait()` returns `-1` immediately with `errno = EAGAIN`.
 
 ---
 
-## Quick Revision
+## 7. Quick Revision Cheat Sheet
 
-- Critical section = shared resource access area.
-- Semaphore = synchronization token.
-- `sem_wait()` = P() = wait/decrement.
-- `sem_post()` = V() = post/increment.
-- Unnamed semaphore = in memory, for threads/related processes.
-- `sem_init(&sem, 0, 1)` = binary semaphore (lock).
+- **3 CS Rules:** Mutual Exclusion, Progress, Bounded Waiting.
+- **Ops:** `sem_wait()` = `P()`/`down()` (decrement/block); `sem_post()` = `V()`/`up()` (increment/wake).
+- **Unnamed Semaphore API:** `sem_init(&s, pshared, val)` → `sem_wait` / `sem_post` → `sem_destroy`.
+- **`pshared = 0`:** threads; **`pshared = 1`:** processes (must live in shared memory!).
+- **Compile:** `gcc file.c -o file -pthread`.

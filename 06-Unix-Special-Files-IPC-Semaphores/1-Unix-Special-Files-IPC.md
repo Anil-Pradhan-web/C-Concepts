@@ -1,256 +1,188 @@
-# 1. Unix Special Files and IPC (pipe, FIFO)
+# 1. Unix Special Files, Links & IPC (`pipe`, `FIFO`)
 
-## What are Unix Special Files?
+## 1. "Everything Is a File" & The 7 Unix File Types
 
-In Unix/Linux, **everything is a file**. Even things that are not regular files (like keyboard, screen, serial ports, pipes) are treated as files.
+In UNIX/Linux, regular files, directories, hardware devices, pipes, and sockets all appear in the filesystem/FD namespace and share `open()`, `read()`, `write()`, `close()`.
 
-### Types of Special Files:
+Run `ls -l` — the **very first character** identifies the file type (important for exams!):
 
-| Type | Description | Example |
-|------|-------------|---------|
-| **Regular File** | Normal text or binary file | `document.txt`, `program.c` |
-| **Directory File** | Contains list of other files | `/home/user/` |
-| **Device File** | Represents hardware devices | `/dev/sda`, `/dev/tty` |
-| **FIFO / Named Pipe** | Special file for IPC | `myfifo` |
-| **Socket File** | Network communication | `/tmp/socket.sock` |
-
-Device files are usually inside `/dev/` directory.
-
----
-
-## What is IPC?
-
-**IPC (Inter-Process Communication)** is a way for two or more processes to talk to each other and share data.
-
-Processes can run on the same computer and need to exchange messages, share memory, or synchronize their work.
-
-### Why do we need IPC?
-
-- One process may need data from another process.
-- A parent process may need results from its child process.
-- Multiple programs working together (like shell commands `ls | grep`).
+| `ls -l` Char | File Type | `stat()` Macro | Description & Example |
+|---|---|---|---|
+| `-` | **Regular File** | `S_ISREG` | Text or binary (`main.c`, `a.out`) |
+| `d` | **Directory** | `S_ISDIR` | Maps filenames → inode numbers (`/home/user`) |
+| `l` | **Symbolic Link** | `S_ISLNK` | Pointer storing a path to another file (`ln -s`) |
+| `c` | **Character Device** | `S_ISCHR` | Byte-stream hardware (`/dev/tty`, `/dev/null`) |
+| `b` | **Block Device** | `S_ISBLK` | Fixed-block random-access hardware (`/dev/sda`) |
+| `p` | **FIFO / Named Pipe** | `S_ISFIFO` | Persistent named IPC pipe (`mkfifo myfifo`) |
+| `s` | **Unix Domain Socket** | `S_ISSOCK` | Bidirectional local IPC endpoint (`/var/run/docker.sock`) |
 
 ---
 
-## Common IPC Mechanisms in Unix
+## 2. Hard Links vs Soft (Symbolic) Links (High Exam Weight!)
 
-| Mechanism | Description |
-|-----------|-------------|
-| Pipe (`|`) | One-way communication between related processes |
-| FIFO (Named Pipe) | One-way communication between any processes |
-| Message Queue | Messages stored in a queue |
-| Shared Memory | Fastest; processes share same memory area |
-| Semaphore | Synchronization between processes |
-| Socket | Communication over network |
+| Feature | Hard Link (`ln src dst` / `link()`) | Soft / Symbolic Link (`ln -s src dst` / `symlink()`) |
+|---|---|---|
+| **Inode Number** | **Same inode** as original file | **Different inode** (holds target's *path string*) |
+| **If original is deleted (`unlink`)** | File data **stays intact** until link count hits `0` | Becomes a **broken / dangling link**! |
+| **Can link directories?** | Generally **No** (risks cycles) | **Yes** |
+| **Cross different filesystems?** | **No** (same partition only) | **Yes** |
 
 ---
 
-## pipe() — Unnamed Pipe
+## 3. IPC (Inter-Process Communication) Overview
 
-A **pipe** is the simplest IPC mechanism. It allows one-way communication between two related processes (usually parent and child created by `fork()`).
+Because processes have **isolated virtual address spaces**, they cannot read each other's variables directly. IPC provides OS-mediated channels:
 
-### Syntax:
-```c
-#include <unistd.h>
-
-int pipe(int fd[2]);
-```
-
-- `fd[0]`: Read end of the pipe.
-- `fd[1]`: Write end of the pipe.
-
-Data written to `fd[1]` can be read from `fd[0]`. It is FIFO (First In, First Out).
-
-### Return Value:
-- `0` on success.
-- `-1` on failure.
+| Mechanism | Related Only or Any Process? | Data Flow | Speed / Copy Overhead |
+|---|---|---|---|
+| **Unnamed Pipe (`pipe`)** | **Related** (parent-child / siblings) | One-way (half-duplex) | Kernel buffer copy |
+| **FIFO (`mkfifo`)** | **Any** (even unrelated) | One-way per FIFO | Kernel buffer copy |
+| **Message Queue** | Any | Structured messages w/ priority | Kernel buffer copy |
+| **Shared Memory** | Any | Direct RAM read/write | **Fastest** (zero kernel copy per transfer; needs synchronization!) |
+| **Semaphore** | Threads or Any Process | Synchronization only (no data payload) | Kernel / shared atomic ops |
+| **Socket** | Any (same machine or network) | Two-way (full-duplex) | Kernel network/socket buffer |
 
 ---
 
-## Example Code: pipe() between Parent and Child
+## 4. Unnamed Pipe (`pipe()`) — Internals, 2-Pipe Duplex & Shell Pipeline
 
+- `pipe(fd)` creates an in-kernel FIFO ring buffer (`PIPE_BUF` guaranteed atomic writes $\le 4096$ bytes on Linux).
+- **One pipe is strictly half-duplex (one-way).** For two-way parent ↔ child chat, create **two pipes** (one for P→C, one for C→P) — using one pipe for both causes a process to read back its own messages!
+
+### Real Shell Pipeline Example: Implementing `ls | wc -l` in C!
 ```c
 #include <stdio.h>
 #include <unistd.h>
+#include <sys/wait.h>
+
+int main(void) {
+    int pfd[2];
+    if (pipe(pfd) == -1) { perror("pipe"); return 1; }
+
+    if (fork() == 0) {
+        // Child 1: runs `ls` with stdout -> pfd[1]
+        close(pfd[0]);
+        dup2(pfd[1], STDOUT_FILENO);
+        close(pfd[1]);
+        execlp("ls", "ls", (char *)NULL);
+        perror("execlp ls");
+        _exit(127);
+    }
+
+    if (fork() == 0) {
+        // Child 2: runs `wc -l` with stdin <- pfd[0]
+        close(pfd[1]);
+        dup2(pfd[0], STDIN_FILENO);
+        close(pfd[0]);
+        execlp("wc", "wc", "-l", (char *)NULL);
+        perror("execlp wc");
+        _exit(127);
+    }
+
+    // Parent closes BOTH pipe ends so Child 2 actually receives EOF when `ls` finishes!
+    close(pfd[0]);
+    close(pfd[1]);
+    wait(NULL);
+    wait(NULL);
+    return 0;
+}
+```
+
+---
+
+## 5. FIFO (Named Pipe) — `mkfifo()`
+
+A **FIFO** creates a special directory entry on disk (`p` in `ls -l`), allowing **completely unrelated processes** to exchange byte streams via `open()`, `read()`, `write()`. (Data still flows through kernel RAM, NOT written to disk blocks!)
+
+### Crucial FIFO Blocking Rules (Exam Favorite!)
+- Calling `open(fifo, O_RDONLY)` **blocks** until another process opens the same FIFO for writing (`O_WRONLY`) — unless `O_NONBLOCK` is passed!
+- Calling `open(fifo, O_WRONLY)` **blocks** until another process opens it for reading.
+- Do **not** let the writer `unlink()` the FIFO before the reader opens it, or the reader gets `ENOENT`! Let the reader (or a cleanup step) `unlink()` after finishing.
+
+### Fixed FIFO Writer (`fifo_writer.c`)
+```c
+#include <stdio.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <string.h>
+#include <errno.h>
 
-int main() {
-    int fd[2];
-    pid_t pid;
-    char write_msg[] = "Hello from parent!";
-    char read_msg[100];
+int main(void) {
+    const char *fifo_path = "/tmp/myfifo";
 
-    // Create pipe
-    if (pipe(fd) == -1) {
-        printf("Pipe failed!\n");
+    if (mkfifo(fifo_path, 0666) == -1 && errno != EEXIST) {
+        perror("mkfifo");
         return 1;
     }
 
-    pid = fork();
+    printf("Writer: waiting for a reader to open FIFO...\n");
+    int fd = open(fifo_path, O_WRONLY);
+    if (fd == -1) { perror("open write"); return 1; }
 
-    if (pid == 0) {
-        // Child process: read from pipe
-        close(fd[1]);  // close write end
-        read(fd[0], read_msg, sizeof(read_msg));
-        printf("Child received: %s\n", read_msg);
-        close(fd[0]);
+    const char *msg = "Hello from FIFO writer!";
+    if (write(fd, msg, strlen(msg)) == -1) {
+        perror("write");
     } else {
-        // Parent process: write to pipe
-        close(fd[0]);  // close read end
-        write(fd[1], write_msg, strlen(write_msg) + 1);
-        printf("Parent sent: %s\n", write_msg);
-        close(fd[1]);
+        printf("Writer sent: %s\n", msg);
     }
 
+    close(fd);   // Reader sees EOF after writer closes fd!
     return 0;
 }
 ```
 
-### Output:
-```
-Parent sent: Hello from parent!
-Child received: Hello from parent!
-```
-
----
-
-## FIFO — Named Pipe
-
-A **FIFO** (First In, First Out) is also called a **named pipe**.  
-Unlike `pipe()`, which exists only in memory and works between related processes, a FIFO is a **special file on disk**. Any process can open it by name, even if they are not related (not parent-child).
-
----
-
-## Creating a FIFO using mkfifo
-
-### Command line:
-```bash
-mkfifo myfifo
-```
-
-### In C program:
-```c
-#include <sys/stat.h>
-#include <sys/types.h>
-
-int mkfifo(const char *pathname, mode_t mode);
-```
-
-### Example Code: FIFO Writer
-
+### Fixed FIFO Reader (`fifo_reader.c`)
 ```c
 #include <stdio.h>
 #include <fcntl.h>
-#include <sys/stat.h>
-#include <sys/types.h>
 #include <unistd.h>
-#include <string.h>
 
-int main() {
-    int fd;
-    char *fifo_path = "myfifo";
-    char *msg = "Hello from FIFO writer!";
+int main(void) {
+    const char *fifo_path = "/tmp/myfifo";
 
-    // Create FIFO file
-    mkfifo(fifo_path, 0666);
+    int fd = open(fifo_path, O_RDONLY);
+    if (fd == -1) { perror("open read"); return 1; }
 
-    // Open FIFO for writing
-    fd = open(fifo_path, O_WRONLY);
-    write(fd, msg, strlen(msg) + 1);
-    printf("Writer sent: %s\n", msg);
+    char buf[128];
+    ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    if (n > 0) {
+        buf[n] = '\0';   // Safe null-termination!
+        printf("Reader received: %s\n", buf);
+    } else if (n == -1) {
+        perror("read");
+    }
 
     close(fd);
-    unlink(fifo_path);  // remove FIFO file
-
+    unlink(fifo_path);   // Remove FIFO file after communication finishes
     return 0;
 }
 ```
 
-### Example Code: FIFO Reader
+---
 
-```c
-#include <stdio.h>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <unistd.h>
+## 6. Viva Questions & Answers
 
-int main() {
-    int fd;
-    char *fifo_path = "myfifo";
-    char buf[100];
+1. **What is the difference between a hard link and a symbolic (soft) link?**  
+   A hard link shares the exact same inode as the target file (so deleting one link leaves data accessible via remaining links, cannot cross filesystems). A symbolic link is a separate inode storing a path string to the target (becomes broken/dangling if the target is deleted, can link directories and cross filesystems).
 
-    // Open FIFO for reading (blocks until writer opens)
-    fd = open(fifo_path, O_RDONLY);
-    read(fd, buf, sizeof(buf));
-    printf("Reader received: %s\n", buf);
+2. **Why can't an unnamed `pipe()` connect two completely unrelated programs?**  
+   Because an unnamed pipe exists only via open file descriptors in the kernel and has no filesystem pathname; only processes sharing ancestry (`fork()`) inherit those descriptors. Unrelated processes must use a Named Pipe (FIFO).
 
-    close(fd);
-    return 0;
-}
-```
+3. **Why does `open("myfifo", O_RDONLY)` appear to hang when you run the reader alone?**  
+   By default, opening a FIFO for reading blocks until a writer opens the same FIFO for writing (and vice-versa), synchronizing the start of data transfer.
 
-**Note:** You must run the writer and reader in separate terminals. The reader blocks until a writer opens the FIFO, and vice versa.
+4. **How do you implement full-duplex (two-way) communication using unnamed pipes?**  
+   By creating **two** separate pipes (`p1[2]` for Parent→Child, `p2[2]` for Child→Parent) and closing the unused ends in each process.
+
+5. **In `ls | wc -l`, why MUST the parent shell close both `pfd[0]` and `pfd[1]`?**  
+   If the parent keeps `pfd[1]` (write end) open, `wc -l` will never receive `EOF` even after `ls` finishes and exits, causing the pipeline to deadlock forever.
 
 ---
 
-## Difference between pipe() and FIFO
+## 7. Quick Revision Cheat Sheet
 
-| pipe() | FIFO (Named Pipe) |
-|--------|-------------------|
-| No name on disk | Has a name on disk (special file) |
-| Works between related processes | Works between unrelated processes |
-| Created with `pipe()` system call | Created with `mkfifo()` command or call |
-| Exists only while process runs | Exists until deleted with `unlink()` or `rm` |
-
----
-
-## Key Points for Exam
-
-- Unix treats everything as a file, including devices and pipes.
-- IPC = processes talking to each other.
-- `pipe()` creates an unnamed pipe for related processes.
-- `fd[0]` = read end, `fd[1]` = write end.
-- FIFO is a named pipe — works between unrelated processes.
-- `mkfifo()` creates a FIFO file on disk.
-- FIFO must be removed using `unlink()` or `rm`.
-
----
-
-## Common Mistakes by Beginners
-
-1. **Forgetting to close unused pipe ends** — causes deadlock or resource leak.
-2. **Reading from write end or writing to read end** — causes error.
-3. **Not using `fork()` before `pipe()`** — pipe won't work between unrelated processes (use FIFO instead).
-4. **Forgetting to null-terminate string after `read()`.**
-5. **Reader blocks forever if no writer opens the FIFO.**
-
----
-
-## Real World Use in Software Engineering
-
-- **Shell pipes:** `ls | grep ".c"` uses pipe internally.
-- **Client-server communication:** Simple local messaging using FIFO.
-- **Logging:** Multiple programs write logs to a named pipe, one logger reads them.
-- **Data streaming:** Audio/video data passed between processes using pipes.
-
----
-
-## Viva Questions
-
-1. What is a file descriptor?
-2. What is IPC and why is it needed?
-3. What is the difference between `pipe()` and FIFO?
-4. What are `fd[0]` and `fd[1]` in `pipe()`?
-5. Can `pipe()` be used between unrelated processes?
-
----
-
-## Quick Revision
-
-- Everything is a file in Unix.
-- IPC = inter-process communication.
-- `pipe(fd[2])`: fd[0]=read, fd[1]=write.
-- Pipe works between related processes (parent-child).
-- FIFO = named pipe, works between unrelated processes.
-- `mkfifo()` creates named pipe; `unlink()` removes it.
+- **`ls -l` types:** `-` file, `d` dir, `l` symlink, `c` char dev, `b` block dev, `p` FIFO, `s` socket.
+- **Pipe vs FIFO:** `pipe()` = unnamed, related processes only; `mkfifo()` = named path on disk, unrelated processes OK.
+- **Two-way IPC:** Requires **2 pipes** (1 pipe = 1 direction).
+- **FIFO cleanup:** `unlink(fifo_path)` after reader finishes.

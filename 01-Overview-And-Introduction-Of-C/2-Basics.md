@@ -1,264 +1,242 @@
-# 2. Basics of C (Variables, Data Types, Operators)
+# 2. Basics of C: Variables, Data Types, Operators & I/O
 
-In this chapter we will learn the building blocks of C: variables, data types, constants, operators, and input/output.
+## 1. Variables, Identifiers & L-value vs R-value
 
-## What are Basics?
+A **variable** is a named region in RAM whose value can change while the program runs.
 
-Basics are the smallest parts of a C program. Just like bricks are needed to build a house, variables and data types are needed to write any C program.
+```
+Declaration:   int age = 20;
+               ───┬───  ─┬─
+           Data Type   Value stored at address (say 0x1000)
+
+Name (Identifier): age  ──▶  Memory Address 0x1000  ──▶  [ 00000000 00000000 00000000 00010100 ] (4 bytes = 20)
+```
+
+### Rules for Naming Identifiers
+1. Allowed characters: letters (`a-z`, `A-Z`), digits (`0-9`), and underscore (`_`).
+2. **Must start** with a letter or `_` (cannot start with a digit: `1num` is invalid).
+3. Cannot be a C keyword (`int`, `for`, `return`).
+4. Case-sensitive (`marks`, `Marks`, and `MARKS` are three separate variables).
+5. Avoid leading underscores like `_temp` or `__val` in your own code — names starting with `_` are often reserved for the compiler and standard library.
+
+### L-value vs R-value (Crucial for Assignment Errors)
+- **L-value (Locator value):** Has a persistent memory address; can appear on the **left** of `=` (e.g., `x`, `arr[0]`, `*ptr`).
+- **R-value:** A temporary value without an assignable address; can only appear on the **right** of `=` (e.g., `10`, `a + b`).
+- `a + b = 10;` produces `error: lvalue required as left operand of assignment`.
 
 ---
 
-## 1. Variables
+## 2. Data Types, Sizes & Exact Ranges
 
-A **variable** is a name given to a memory location where we store data.  
-The value inside a variable can change during the program.
+A **data type** tells the compiler **how many bytes** to reserve and **how to interpret the bits** (signed two's complement, unsigned, or IEEE-754 floating point).
 
-### Rules for naming variables:
-- Can contain letters (`a-z`, `A-Z`), digits (`0-9`), and underscore (`_`).
-- Must start with a letter or underscore. Cannot start with a digit.
-- No spaces or special characters like `@`, `#`, `$`, `%`.
-- C is case-sensitive, so `age`, `Age`, and `AGE` are different variables.
+| Type | Format Specifier | Typical Size (64-bit LP64/LLP64) | Typical Range |
+|---|---|---|---|
+| `char` / `signed char` | `%c` / `%hhd` | 1 byte | `-128` to `127` |
+| `unsigned char` | `%hhu` | 1 byte | `0` to `255` |
+| `short int` | `%hd` | 2 bytes | `-32,768` to `32,767` |
+| `int` | `%d` or `%i` | 4 bytes | `-2,147,483,648` to `2,147,483,647` ($\approx \pm 2.14 \times 10^9$) |
+| `unsigned int` | `%u` | 4 bytes | `0` to `4,294,967,295` ($\approx 4.29 \times 10^9$) |
+| `long int` | `%ld` | 4 (Windows) or 8 (Linux) bytes | Platform-dependent (`LLP64` vs `LP64`) |
+| `long long int` | `%lld` | 8 bytes | $\approx \pm 9.22 \times 10^{18}$ |
+| `float` | `%f` | 4 bytes | ~6–7 decimal digits precision |
+| `double` | `%lf` (scanf) / `%f` (printf) | 8 bytes | ~15–16 decimal digits precision |
+| `size_t` | `%zu` | 4 or 8 bytes (unsigned) | Returned by `sizeof()` and `strlen()` |
 
-### How to declare a variable:
-```c
-int age;
-float marks;
-char grade;
-```
+> **Important:** Exact sizes depend on architecture/compiler. Always use `sizeof(type)` (which is evaluated at **compile time**) and check `<limits.h>` (`INT_MAX`, `INT_MIN`) instead of assuming sizes.
 
-### How to assign a value:
-```c
-age = 20;
-marks = 85.5;
-grade = 'A';
-```
-
-### Declaration and initialization together:
-```c
-int age = 20;
-float marks = 85.5;
-char grade = 'A';
-```
+### Signed Overflow vs Unsigned Wraparound (Exam Trap)
+- **Unsigned overflow** wraps modulo $2^n$: for `unsigned char u = 255; u = u + 1;` → `u` reliably becomes `0`.
+- **Signed overflow** (e.g., `INT_MAX + 1`) is **Undefined Behavior (UB)** in C — never assume it wraps cleanly!
 
 ---
 
-## 2. Data Types
+## 3. Constants: `const` vs `#define`
 
-Data types tell the compiler what kind of data a variable will store and how much memory to use.
+| Feature | `const int MAX = 100;` | `#define MAX 100` |
+|---|---|---|
+| **Processed by** | Compiler | Preprocessor (simple text substitution before compilation) |
+| **Type checking** | Yes (`int`) | No (typeless text macro) |
+| **Scope** | Follows block/file scope rules | Global from the line defined until `#undef` or EOF |
+| **Memory & Address** | May occupy memory; `&MAX` works | No memory address; `&MAX` is a syntax error (`&100`) |
+| **Semicolon** | Required (`;`) | **Do NOT** put `;` (otherwise `;` gets pasted into expressions!) |
 
-| Data Type | Keyword | Size (approx) | Stores |
-|-----------|---------|---------------|--------|
-| Integer | `int` | 2 or 4 bytes | Whole numbers like `10`, `-5`, `100` |
-| Character | `char` | 1 byte | Single character like `'A'`, `'z'`, `'5'` |
-| Floating point | `float` | 4 bytes | Decimal numbers like `3.14`, `85.5` |
-| Double precision | `double` | 8 bytes | Big decimal numbers with more accuracy |
-| Void | `void` | — | No value (used in functions) |
-
-### Example:
-```c
-int rollNumber = 101;
-char section = 'B';
-float percentage = 78.5;
-double salary = 45000.75;
-```
+### Number Literals & Escape Sequences
+- **Decimal:** `25` | **Octal (leading `0`):** `025` (= $2\times8 + 5 = 21$) | **Hex (`0x`):** `0x1A` (= $26$).
+- **Common Escape Sequences:** `\n` (newline), `\t` (tab), `\0` (null byte `0`), `\\` (literal `\`), `\"` (literal `"`).
 
 ---
 
-## 3. Constants
+## 4. Operators & Evaluation Rules
 
-A **constant** is a value that cannot change during the program.
+### A. Arithmetic Operators (`+`, `-`, `*`, `/`, `%`)
+- **Integer Division Rule:** Dividing two integers **truncates** toward zero: `5 / 2` evaluates to `2`, NOT `2.5`.
+  - Even `float ans = 5 / 2;` gives `2.000000` because `5 / 2` finishes *before* assignment!
+  - Fix with explicit casting: `float ans = (float)5 / 2;` → `2.500000`.
+- **Modulus (`%`):** Works **only on integers** (`5.0 % 2` is a compile error). Result keeps the sign of the **left** operand (`-7 % 3 == -1`, `7 % -3 == 1`).
 
-### Ways to create constants:
+### B. Relational (`==`, `!=`, `<`, `>`, `<=`, `>=`) & Logical (`&&`, `||`, `!`)
+- Return `1` (true) or `0` (false).
+- **Short-Circuit Evaluation (Very High Exam Frequency!):**
+  - In `A && B`: If `A` is `0` (false), **`B` is NOT evaluated at all**.
+  - In `A || B`: If `A` is non-zero (true), **`B` is NOT evaluated at all**.
+  ```c
+  int a = 0, b = 5;
+  int res = (a != 0) && (++b > 5); // a != 0 is false, so ++b NEVER runs! b stays 5.
+  ```
 
-**1. Using `const` keyword:**
-```c
-const int MAX = 100;
-```
+### C. Increment / Decrement (`++` and `--`)
+- **Prefix (`++a`):** Increment `a` *first*, then use the new value.
+- **Postfix (`a++`):** Use the current value of `a` in the expression *first*, then increment `a`.
+  ```c
+  int a = 5;
+  int x = ++a;   // a becomes 6, x becomes 6
+  int y = a++;   // y gets 6, then a becomes 7
+  ```
+- **UB Warning:** Never modify the same variable more than once between sequence points (e.g., `printf("%d %d", i++, ++i);` or `x = i++ + i++;` is **Undefined Behavior** — different compilers produce different outputs!).
 
-**2. Using `#define`:**
-```c
-#define PI 3.14
-```
+### D. Bitwise Operators (Work on Individual Bits)
+Suppose `a = 5` (`0101` in binary) and `b = 3` (`0011` in binary):
 
----
+| Operator | Name | Example (`a=5, b=3`) | Binary Result | Decimal |
+|---|---|---|---|---|
+| `&` | Bitwise AND | `a & b` | `0101 & 0011 = 0001` | `1` |
+| `\|` | Bitwise OR | `a \| b` | `0101 \| 0011 = 0111` | `7` |
+| `^` | Bitwise XOR | `a ^ b` | `0101 ^ 0011 = 0110` | `6` |
+| `~` | Bitwise NOT | `~a` | Flips all 32 bits (`~x == -(x+1)` in 2's complement) | `-6` |
+| `<<` | Left Shift | `a << 1` | `0101 << 1 = 1010` (multiplies by $2^1$) | `10` |
+| `>>` | Right Shift | `a >> 1` | `0101 >> 1 = 0010` (divides by $2^1$) | `2` |
 
-## 4. Operators
+> **Exam Tip:** Use `(n & 1)` to check odd/even quickly; `x ^ x == 0`; swapping without temp uses `^` (only when addresses are distinct).
 
-Operators are symbols that perform operations on variables and values.
+### E. Operator Precedence & Associativity (Top to Bottom)
 
-### A. Arithmetic Operators
-Used for math calculations.
-
-| Operator | Meaning | Example |
-|----------|---------|---------|
-| `+` | Addition | `a + b` |
-| `-` | Subtraction | `a - b` |
-| `*` | Multiplication | `a * b` |
-| `/` | Division | `a / b` |
-| `%` | Modulus (remainder) | `a % b` |
-
-### B. Relational Operators
-Used to compare two values. Result is either `1` (true) or `0` (false).
-
-| Operator | Meaning | Example |
-|----------|---------|---------|
-| `==` | Equal to | `a == b` |
-| `!=` | Not equal to | `a != b` |
-| `>` | Greater than | `a > b` |
-| `<` | Less than | `a < b` |
-| `>=` | Greater than or equal | `a >= b` |
-| `<=` | Less than or equal | `a <= b` |
-
-### C. Logical Operators
-Used to combine conditions.
-
-| Operator | Meaning | Example |
-|----------|---------|---------|
-| `&&` | Logical AND | `a > 0 && b > 0` |
-| `\|\|` | Logical OR | `a > 0 \|\| b > 0` |
-| `!` | Logical NOT | `!(a == b)` |
-
-### D. Assignment Operators
-Used to assign values to variables.
-
-| Operator | Meaning | Example |
-|----------|---------|---------|
-| `=` | Simple assignment | `a = 10;` |
-| `+=` | Add and assign | `a += 5;` (same as `a = a + 5`) |
-| `-=` | Subtract and assign | `a -= 5;` |
-| `*=` | Multiply and assign | `a *= 5;` |
-| `/=` | Divide and assign | `a /= 5;` |
-
-### E. Increment and Decrement Operators
-
-| Operator | Meaning | Example |
-|----------|---------|---------|
-| `++` | Increase by 1 | `a++` or `++a` |
-| `--` | Decrease by 1 | `a--` or `--a` |
+| Priority | Category | Operators | Associativity |
+|---|---|---|---|
+| 1 (Highest) | Postfix | `()`, `[]`, `->`, `.`, `a++`, `a--` | Left → Right |
+| 2 | Unary | `++a`, `--a`, `!`, `~`, `+`, `-`, `(type)`, `*`, `&`, `sizeof` | Right → Left |
+| 3 | Multiplicative | `*`, `/`, `%` | Left → Right |
+| 4 | Additive | `+`, `-` | Left → Right |
+| 5 | Shift | `<<`, `>>` | Left → Right |
+| 6 | Relational | `<`, `<=`, `>`, `>=` | Left → Right |
+| 7 | Equality | `==`, `!=` | Left → Right |
+| 8–10 | Bitwise | `&` then `^` then `\|` | Left → Right |
+| 11–12 | Logical | `&&` then `\|\|` | Left → Right |
+| 13 | Ternary | `?:` | Right → Left |
+| 14 | Assignment | `=`, `+=`, `-=`, `*=`, `/=`, `%=` | Right → Left |
+| 15 (Lowest) | Comma | `,` | Left → Right |
 
 ---
 
-## 5. Input and Output
+## 5. Type Conversion (Implicit vs Explicit)
 
-### Output: `printf()`
-Used to show output on the screen.
+1. **Implicit Promotion (Usual Arithmetic Conversions):** When mixing types in an expression, smaller integer types (`char`, `short`) promote to `int`, and operands generally convert toward the wider/floating type:
+   `char / short` → `int` → `unsigned int` → `long` / `unsigned long` → `long long` → `float` → `double` → `long double`.
+   *(Platform note: On 64-bit Windows `LLP64` where `long` is 4 bytes, `unsigned int + long` promotes to **`unsigned long`**, not `long`; and `int + float` produces `float`, not `double`.)*
+2. **Explicit Type Casting:** `(target_type) expression` forces conversion *before* the operation.
 
-```c
-printf("Hello");
-printf("Age is %d", age);
-printf("Marks is %f", marks);
-```
-
-Common format specifiers:
-- `%d` – for integer (`int`)
-- `%f` – for float (`float`)
-- `%c` – for character (`char`)
-- `%lf` – for double (`double`)
-
-### Input: `scanf()`
-Used to take input from the user through keyboard.
-
-```c
-int age;
-printf("Enter your age: ");
-scanf("%d", &age);
-```
-
-**Important:** Always use `&` (address-of operator) before the variable in `scanf`.
-
----
-
-## 6. Example Code
-
-This program takes two numbers from the user and performs addition, subtraction, multiplication, and division.
-
+### Fixed Program: Basic Arithmetic Calculator
 ```c
 #include <stdio.h>
 
-int main() {
+int main(void) {
     int a, b;
-    float sum, sub, mul, div;
 
-    printf("Enter first number: ");
-    scanf("%d", &a);
+    printf("Enter two integers: ");
+    if (scanf("%d %d", &a, &b) != 2) {
+        printf("Invalid input!\n");
+        return 1;
+    }
 
-    printf("Enter second number: ");
-    scanf("%d", &b);
+    printf("Sum        = %d\n", a + b);
+    printf("Difference = %d\n", a - b);
+    printf("Product    = %d\n", a * b);
 
-    sum  = a + b;
-    sub  = a - b;
-    mul  = a * b;
-    div  = a / b;   // Note: integer division
-
-    printf("Sum = %f\n", sum);
-    printf("Subtraction = %f\n", sub);
-    printf("Multiplication = %f\n", mul);
-    printf("Division = %f\n", div);
+    if (b != 0) {
+        printf("Int Div    = %d\n", a / b);
+        printf("Float Div  = %.2f\n", (float)a / b); // cast BEFORE dividing!
+        printf("Remainder  = %d\n", a % b);
+    } else {
+        printf("Division by zero is undefined!\n");
+    }
 
     return 0;
 }
 ```
-
-## Output
-
+**Sample Input/Output (`5` and `2`):**
 ```
-Enter first number: 10
-Enter second number: 5
-Sum = 15.000000
-Subtraction = 5.000000
-Multiplication = 50.000000
-Division = 2.000000
+Enter two integers: 5 2
+Sum        = 7
+Difference = 3
+Product    = 10
+Int Div    = 2
+Float Div  = 2.50
+Remainder  = 1
 ```
 
 ---
 
-## Key Points for Exam
+## 6. `printf()` and `scanf()` Essentials (Exam Traps)
 
-- Variable is a named memory location.
-- Variable name cannot start with a digit.
-- C is case-sensitive.
-- Common data types: `int`, `char`, `float`, `double`.
-- `const` keyword is used to create constants.
-- `%d` for int, `%f` for float, `%c` for char, `%lf` for double.
-- `scanf()` needs `&` before variable name.
-- Every statement ends with semicolon `;`.
+- **`scanf()` needs `&` (address)** so it knows *where in RAM* to write the user's input.
+- **`scanf(" %c", &ch)` (leading space!):** If you read an `int` and then a `char`, pressing `Enter` leaves `'\n'` in the input buffer. `scanf("%c", &ch)` reads that leftover `'\n'`! Adding a space `" %c"` tells `scanf` to skip any whitespace/newlines first.
+- **`scanf()` return value:** Returns the number of items successfully matched (or `EOF` on end-of-input). Checking `scanf("%d", &n) == 1` prevents garbage loops on bad input.
+- **`sizeof` does NOT evaluate side effects:** `int a = 5; sizeof(a++);` returns `4` and **`a` stays `5`**, because `sizeof` is resolved at compile time!
 
 ---
 
-## Common Mistakes by Beginners
+## 7. Exam Output Prediction Traps
 
-1. Forgetting `&` in `scanf("%d", age);` — should be `&age`.
-2. Declaring variable after using it — declare at the start.
-3. Using `=` instead of `==` in comparisons — `=` assigns, `==` compares.
-4. Integer division gives integer result — `5 / 2 = 2`, not `2.5`. Use `float` for decimals.
-5. Forgetting `#include <stdio.h>` before `printf` and `scanf`.
+### Trap 1: Chained Comparison (`a < b < c`)
+```c
+int x = 5;
+printf("%d\n", 10 > x > 2);
+```
+**Output:** `0` (NOT `1`!)  
+**Why:** `<` and `>` associate **left-to-right**. First `10 > 5` evaluates to `1` (true). Then `1 > 2` evaluates to `0` (false)! Always write `(x > 2 && x < 10)`.
+
+### Trap 2: Short-Circuit + Post-Increment
+```c
+int a = 1, b = 1, c;
+c = ++a || b++;
+printf("a=%d b=%d c=%d\n", a, b, c);
+```
+**Output:** `a=2 b=1 c=1`  
+**Why:** `++a` makes `a = 2` (non-zero = true). Because left operand of `||` is true, `b++` is skipped completely, and `||` produces `1`.
+
+### Trap 3: Octal Literal Surprise
+```c
+int x = 012;
+printf("%d\n", x);
+```
+**Output:** `10`  
+**Why:** Leading `0` tells C the literal is **octal** (base 8): $1 \times 8^1 + 2 \times 8^0 = 10$.
 
 ---
 
-## Real World Use in Software Engineering
+## 8. Viva Questions & Answers
 
-- Variables and data types are used in every software to store user data (age, salary, name, marks).
-- Operators are used in calculators, billing software, games, and financial systems.
-- `scanf` and `printf` are used in command-line tools and console applications.
+1. **What is the difference between `=` and `==`?**  
+   `=` is the assignment operator (stores right value into left variable and evaluates to the assigned value). `==` is the equality operator (compares two values and returns `1` or `0`).
+
+2. **Why does `5 / 2` give `2` even when stored in a `float`?**  
+   Because both `5` and `2` are `int`, C performs integer division first (`2`), and only converts `2` to `2.0` during assignment. Casting one operand `(float)5 / 2` triggers floating-point division.
+
+3. **Why is `&` required in `scanf("%d", &x)` but not in `printf("%d", x)`?**  
+   `printf` only needs to read the *value* of `x`, whereas `scanf` must modify `x` in memory, so it needs `x`'s memory address (`&x`).
+
+4. **What is the difference between `&` (bitwise AND) and `&&` (logical AND)?**  
+   `&` operates bit-by-bit on integers and always evaluates both operands (`5 & 3 == 1`). `&&` treats operands as boolean (`0` vs non-zero), always returns `0` or `1`, and short-circuits if the left side is `0`.
+
+5. **Does `sizeof(x++)` increment `x`?**  
+   No. `sizeof` inspects the type at compile time and does not evaluate the expression at runtime (except for C99 Variable Length Arrays).
 
 ---
 
-## Viva Questions
+## 9. Quick Revision Cheat Sheet
 
-1. What is a variable? Give an example.
-2. What is the difference between `float` and `double`?
-3. What is the output of `10 % 3`?
-4. Why do we use `&` in `scanf`?
-5. What is the difference between `=` and `==`?
-6. What is a constant? How is it different from a variable?
-
----
-
-## Quick Revision
-
-- Variable = named box to store data.
-- Data type = kind of data (`int`, `char`, `float`, `double`).
-- Constant = value that does not change.
-- Operators = symbols for math, comparison, logic.
-- `printf` shows output; `scanf` takes input.
-- Use `&` with `scanf`.
+- **Integer Division Fix:** `(float)a / b` (cast *before* `/`).
+- **Bitwise Check Odd:** `n & 1` | **Multiply/Divide by $2^k$:** `n << k` / `n >> k`.
+- **Short-circuit:** `0 && expr` skips `expr`; `1 || expr` skips `expr`.
+- **Left-to-right comparison trap:** `10 > 5 > 2` means `(10 > 5) > 2` → `1 > 2` → `0`.
+- **Char after number in `scanf`:** Always use `" %c"` with a leading space.

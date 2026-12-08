@@ -1,342 +1,233 @@
-# 4. Loops in C
+# 4. Loops & Iteration Control in C
 
-Sometimes we need to run the same block of code many times. For example, printing numbers from 1 to 100.  
-Writing `printf` 100 times is not practical.  
-**Loops** solve this problem by repeating code automatically.
+## 1. Entry-Controlled vs Exit-Controlled Loops
 
----
+Loops repeat a block of code until a termination condition is reached.
 
-## 1. What is a Loop?
-
-A loop is a control statement that executes a block of code repeatedly as long as a condition is true.
-
----
-
-## 2. Types of Loops in C
-
-C has three types of loops:
-
-1. `for` loop
-2. `while` loop
-3. `do-while` loop
+| Loop | Type | Condition Checked | Minimum Runs | Best Used When |
+|---|---|---|---|---|
+| `for` | **Entry-controlled** | Before each iteration | `0` times | Iteration count is known (arrays, counters `1..n`) |
+| `while` | **Entry-controlled** | Before each iteration | `0` times | Iteration count is unknown (read until `EOF` or sentinel) |
+| `do-while` | **Exit-controlled** | **After** each iteration | **At least 1 time** | Menus, input validation prompts |
 
 ---
 
-## 3. for Loop
+## 2. How `for` Loop Actually Executes (Step-by-Step)
 
-Used when we know **how many times** we want to repeat the code.
-
-### Syntax:
 ```c
-for (initialization; condition; increment/decrement) {
-    // code to repeat
+for (initialization; condition; update) {
+    body;
 }
 ```
+Execution sequence:
+1. **`initialization`** runs **once** at the very start.
+2. **`condition`** is tested: if `0` (false), exit loop immediately.
+3. **`body`** executes.
+4. **`update`** executes.
+5. Repeat from Step 2!
 
-### Parts:
-- **Initialization:** Runs once at the start (e.g., `i = 1`).
-- **Condition:** Checked before every round. If true, loop runs. If false, loop stops.
-- **Increment/Decrement:** Runs after every round (e.g., `i++`).
-
-### Example: Print 1 to 5
-```c
-#include <stdio.h>
-
-int main() {
-    int i;
-
-    for (i = 1; i <= 5; i++) {
-        printf("%d\n", i);
-    }
-
-    return 0;
-}
-```
-
-### Output:
-```
-1
-2
-3
-4
-5
-```
+### Variations of `for` (Common in Output Questions)
+- **Multiple variables using comma operator (`,`):**
+  ```c
+  for (int i = 0, j = 10; i < j; i++, j--) {
+      printf("(%d, %d) ", i, j);
+  }
+  // Prints: (0, 10) (1, 9) (2, 8) (3, 7) (4, 6)
+  ```
+- **Omitted expressions:** All 3 parts are optional, though the two semicolons are mandatory:
+  ```c
+  for (;;) { /* infinite loop until break or return */ }
+  ```
 
 ---
 
-## 4. while Loop
+## 3. `while` vs `do-while`
 
-Used when we **do not know exactly** how many times to repeat. The condition is checked before every round.
-
-### Syntax:
 ```c
-initialization;
-while (condition) {
-    // code to repeat
-    increment/decrement;
+int i = 10;
+
+while (i < 5) {          // Entry-controlled: 10 < 5 is false immediately -> runs 0 times
+    printf("while\n");
 }
+
+do {                     // Exit-controlled: runs body FIRST, checks (10 < 5) AFTER
+    printf("do-while\n");
+} while (i < 5);         // <-- Notice mandatory semicolon!
 ```
-
-### Example: Print 1 to 5 using while
-```c
-#include <stdio.h>
-
-int main() {
-    int i = 1;
-
-    while (i <= 5) {
-        printf("%d\n", i);
-        i++;
-    }
-
-    return 0;
-}
-```
-
-### Output:
-```
-1
-2
-3
-4
-5
-```
+**Output:** `do-while`
 
 ---
 
-## 5. do-while Loop
+## 4. `break`, `continue`, and `goto`
 
-Similar to `while`, but **the condition is checked after the first round**.  
-So the code inside `do` runs **at least once**, even if the condition is false.
+### `break` vs `continue`
+- **`break`:** Immediately terminates the **innermost** enclosing loop (or `switch`) and jumps to the statement after it.
+- **`continue`:** Skips the remaining lines of the **current iteration** and jumps to the next round.
 
-### Syntax:
-```c
-initialization;
-do {
-    // code to repeat
-    increment/decrement;
-} while (condition);
-```
-
-### Example: Print 1 to 5 using do-while
-```c
-#include <stdio.h>
-
-int main() {
-    int i = 1;
-
-    do {
-        printf("%d\n", i);
-        i++;
-    } while (i <= 5);
-
-    return 0;
-}
-```
-
-### Output:
-```
-1
-2
-3
-4
-5
-```
-
----
-
-## 6. Difference between while and do-while
-
-| while loop | do-while loop |
-|------------|---------------|
-| Condition checked first | Condition checked last |
-| May run zero times if condition is false | Runs at least once |
-| Entry-controlled loop | Exit-controlled loop |
-
-### Example showing the difference:
-```c
-#include <stdio.h>
-
-int main() {
-    int i = 6;
-
-    // while loop
-    while (i <= 5) {
-        printf("While loop runs\n");
-        i++;
-    }
-
-    // do-while loop
-    i = 6;
-    do {
-        printf("Do-while loop runs once\n");
-        i++;
-    } while (i <= 5);
-
-    return 0;
-}
-```
-
-### Output:
-```
-Do-while loop runs once
-```
-
----
-
-## 7. Nested Loops
-
-A loop inside another loop is called a **nested loop**.  
-Commonly used for printing patterns (like stars, tables, matrices).
-
-### Example: Print a square of stars
-```c
-#include <stdio.h>
-
-int main() {
-    int i, j;
-
-    for (i = 1; i <= 3; i++) {      // outer loop (rows)
-        for (j = 1; j <= 3; j++) {  // inner loop (columns)
-            printf("* ");
-        }
-        printf("\n");  // new line after each row
-    }
-
-    return 0;
-}
-```
-
-### Output:
-```
-* * *
-* * *
-* * *
-```
-
----
-
-## 8. break and continue
-
-### break
-Stops the loop immediately, even if condition is still true.
+### Critical Exam Trap: `continue` in `for` vs `while`!
+- In a **`for` loop**, `continue` jumps to the **`update` step (`i++`)**, then checks `condition`.
+- In a **`while` loop**, `continue` jumps **directly back to `while (condition)`** — skipping any `i++` placed at the bottom of the loop!
 
 ```c
-for (i = 1; i <= 10; i++) {
-    if (i == 5) {
-        break;  // loop stops when i becomes 5
-    }
-    printf("%d\n", i);
-}
-// Output: 1 2 3 4
-```
-
-### continue
-Skips the rest of the current round and moves to the next round.
-
-```c
-for (i = 1; i <= 5; i++) {
+int i = 1;
+while (i <= 5) {
     if (i == 3) {
-        continue;  // skip 3
+        continue;   // INFINITE LOOP! i stays 3 forever because i++ below is skipped!
     }
-    printf("%d\n", i);
+    printf("%d ", i);
+    i++;
 }
-// Output: 1 2 4 5
 ```
+**Fix:** Increment `i` *before* `continue` in `while` loops, or use a `for` loop.
+
+### `goto` (Only Mentioned for Exam Awareness)
+`goto label;` jumps unconditionally within the same function. Avoid it in normal logic (spaghetti code), though systems C sometimes uses it cleanly for **centralized error cleanup** (freeing multiple resources before returning).
 
 ---
 
-## 9. Example Code: Multiplication Table
+## 5. Nested Loops & Dry-Run Trace Table
 
+In a nested loop, **for every 1 iteration of the outer loop, the inner loop runs completely from start to finish**.
+
+### Example: Right-Angled Number Triangle
 ```c
 #include <stdio.h>
 
-int main() {
-    int num, i;
-
-    printf("Enter a number: ");
-    scanf("%d", &num);
-
-    printf("Multiplication table of %d:\n", num);
-
-    for (i = 1; i <= 10; i++) {
-        printf("%d x %d = %d\n", num, i, num * i);
+int main(void) {
+    for (int i = 1; i <= 4; i++) {
+        for (int j = 1; j <= i; j++) {
+            printf("%d ", j);
+        }
+        printf("\n");
     }
-
     return 0;
 }
 ```
 
-### Output (if user enters 7):
+#### Dry-Run Trace Table
+| Outer `i` | Inner `j` values | What Prints on That Row |
+|---|---|---|
+| `1` | `1` (`j <= 1`) | `1 ` |
+| `2` | `1, 2` (`j <= 2`) | `1 2 ` |
+| `3` | `1, 2, 3` (`j <= 3`) | `1 2 3 ` |
+| `4` | `1, 2, 3, 4` (`j <= 4`) | `1 2 3 4 ` |
+| `5` | Loop ends (`5 <= 4` false) | — |
+
+---
+
+## 6. Classic Exam Coding Problems (With Dry Runs)
+
+### Problem 1: Reverse a Number & Check Palindrome
+```c
+#include <stdio.h>
+
+int main(void) {
+    int n = 121, original = n, rev = 0;
+
+    while (n > 0) {
+        int digit = n % 10;       // extract last digit
+        rev = rev * 10 + digit;   // append digit to reversed number
+        n /= 10;                  // drop last digit
+    }
+
+    printf("Reversed = %d\n", rev);
+    if (rev == original)
+        printf("%d is a Palindrome\n", original);
+    else
+        printf("%d is NOT a Palindrome\n", original);
+
+    return 0;
+}
 ```
-Enter a number: 7
-Multiplication table of 7:
-7 x 1 = 7
-7 x 2 = 14
-7 x 3 = 21
-7 x 4 = 28
-7 x 5 = 35
-7 x 6 = 42
-7 x 7 = 49
-7 x 8 = 56
-7 x 9 = 63
-7 x 10 = 70
+**Trace (`n = 121`):**
+- Round 1: `digit = 1`, `rev = 0*10 + 1 = 1`, `n = 12`
+- Round 2: `digit = 2`, `rev = 1*10 + 2 = 12`, `n = 1`
+- Round 3: `digit = 1`, `rev = 12*10 + 1 = 121`, `n = 0` (stop!)
+
+### Problem 2: Efficient Prime Number Check ($O(\sqrt{n})$)
+```c
+#include <stdio.h>
+
+int main(void) {
+    int n = 29, isPrime = 1;
+
+    if (n <= 1) {
+        isPrime = 0;
+    } else {
+        for (int i = 2; i * i <= n; i++) {   // check only up to sqrt(n)
+            if (n % i == 0) {
+                isPrime = 0;
+                break;                       // no need to check further
+            }
+        }
+    }
+
+    printf("%d is %s\n", n, isPrime ? "Prime" : "Not Prime");
+    return 0;
+}
 ```
+**Why `i * i <= n`?** If `n` has a factor $> \sqrt{n}$, the paired factor must be $< \sqrt{n}$, so checking up to $\sqrt{n}$ guarantees finding one if `n` is composite (and avoids `<math.h>`/`sqrt()` floating-point issues).
 
 ---
 
-## Key Points for Exam
+## 7. Exam Output Prediction Traps
 
-- `for` loop: best when number of repetitions is known.
-- `while` loop: condition checked before entering.
-- `do-while` loop: runs at least once, condition checked at end.
-- Nested loop: a loop inside another loop.
-- `break`: exits the loop completely.
-- `continue`: skips current iteration and goes to next.
-- Infinite loop: when condition never becomes false (dangerous).
+### Trap 1: Semicolon After `for` or `while`
+```c
+int i;
+for (i = 1; i <= 5; i++);
+printf("%d\n", i);
+```
+**Output:** `6`  
+**Why:** The trailing `;` creates an empty loop body. `i` counts `1, 2, 3, 4, 5, 6`, stops when `i <= 5` is false, and then `printf` runs once printing `6`!
 
----
+### Trap 2: Post-Decrement Inside Condition
+```c
+int x = 3;
+while (x--) {
+    printf("%d ", x);
+}
+```
+**Output:** `2 1 0 `  
+**Why:**
+- Check `3` (true) → `x` becomes `2` → prints `2`.
+- Check `2` (true) → `x` becomes `1` → prints `1`.
+- Check `1` (true) → `x` becomes `0` → prints `0`.
+- Check `0` (false) → `x` becomes `-1` → exits loop! *(If you print `x` after the loop, it is `-1`!)*
 
-## Common Mistakes by Beginners
-
-1. Forgetting to increment/decrement the loop variable — causes infinite loop.
-2. Putting semicolon `;` after `for` or `while` — loop body becomes empty.
-   ```c
-   for (i = 1; i <= 5; i++);  // Wrong! This does nothing
-   printf("%d", i);
-   ```
-3. Using `break` outside a loop or `switch` — causes error.
-4. Confusing `while` and `do-while` — remember `do-while` runs at least once.
-
----
-
-## Real World Use in Software Engineering
-
-- **Billing software:** Loop through all items in a cart to calculate total.
-- **Games:** Game loop runs continuously until player quits.
-- **Data processing:** Loop through thousands of records in a file or database.
-- **Menus:** `do-while` is perfect for showing a menu until user chooses exit.
-- **Password retry:** Loop until user enters correct password (with max attempts).
-
----
-
-## Viva Questions
-
-1. What is the difference between `while` and `do-while`?
-2. What is an infinite loop? How does it happen?
-3. What is the use of `break` in a loop?
-4. What is the use of `continue` in a loop?
-5. What is a nested loop? Give one real example.
-6. Which loop is best when you know the exact number of repetitions?
+### Trap 3: Unsigned Loop Counter Underflow
+```c
+for (unsigned int i = 3; i >= 0; i--) {
+    // INFINITE LOOP!
+}
+```
+**Why:** An `unsigned int` can never be negative! When `i == 0` and `i--` runs, `i` wraps around to `4294967295` (`UINT_MAX`), which is still `>= 0`!
 
 ---
 
-## Quick Revision
+## 8. Viva Questions & Answers
 
-- `for` = known repetitions.
-- `while` = condition first, may not run.
-- `do-while` = runs at least once.
-- `break` = stop loop.
-- `continue` = skip current round.
-- Nested loop = loop inside loop.
-- Don't forget to update loop variable, else infinite loop.
+1. **What is the key difference between `while` and `do-while`?**  
+   `while` is entry-controlled (condition checked first; body may execute `0` times). `do-while` is exit-controlled (condition checked at the end; body executes at least `1` time).
+
+2. **How does `continue` behave differently inside `for` vs `while`?**  
+   In a `for` loop, `continue` jumps to the update expression (`i++`) before re-evaluating the condition. In `while`/`do-while`, it jumps straight to the condition check, so updating the counter after `continue` gets skipped (risking an infinite loop).
+
+3. **In nested loops, what does `break` terminate?**  
+   `break` exits only the **innermost** loop (or `switch`) directly containing it — outer loops continue running.
+
+4. **How do you write an infinite loop cleanly in C?**  
+   Either `while (1)` or `for (;;)`.
+
+5. **Why is `i * i <= n` better than `i <= n / 2` for checking primes?**  
+   Checking up to $\sqrt{n}$ reduces time complexity from $O(n)$ to $O(\sqrt{n})$ — e.g., for $n = 1{,}000{,}000$, it runs ~1,000 iterations instead of 500,000.
+
+---
+
+## 9. Quick Revision Cheat Sheet
+
+- **`for` flow:** `init` (once) → `cond` → `body` → `update` → `cond`...
+- **`do-while`:** Always runs $\ge 1$ time; ends with `;`.
+- **Trap check:** `for (...);` executes empty body; `while(x--)` leaves `x == -1`; `unsigned i >= 0; i--` never ends!
+- **Prime check:** `for (int i = 2; i * i <= n; i++)`.
+- **Reverse / Palindrome:** `digit = n % 10; rev = rev * 10 + digit; n /= 10;`.

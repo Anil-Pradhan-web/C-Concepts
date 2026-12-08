@@ -1,25 +1,22 @@
-# Index — Advanced C Topics
+# Index — Advanced C & Systems Topics
 
-This folder covers advanced C concepts that are **not always taught in college syllabus** but are **very important for understanding systems** and for corporate roles (backend, systems, embedded, DevOps, security).
+This module bridges **college exams** and **real systems/interview engineering** (compilation internals, debugging, memory safety, signals, hardware data layout, and preprocessor pitfalls).
 
-## Files in this folder:
+## Files in This Folder
 
-| File | Topic | Why it matters |
-|------|-------|----------------|
-| `1-Build-Process.md` | How `.c` becomes `.exe` | Understand compilation errors, linking, object files |
-| `2-GDB-Debugging.md` | Debugging with GDB | Find segmentation faults quickly |
-| `3-Memory-Leaks.md` | Dynamic memory and leaks | Prevent server crashes in long-running apps |
-| `4-Signals.md` | Unix signals (SIGINT, SIGSEGV, etc.) | Handle Ctrl+C, crashes, process termination |
-| `5-Struct-Padding.md` | Struct padding & alignment | Network packets, binary formats, hardware registers |
-| `6-Undefined-Behavior.md` | Undefined behavior in C | Root cause of security bugs and crashes |
-| `7-Endianness.md` | Little vs Big Endian | Networking, file formats, embedded systems |
-| `8-Volatile-Keyword.md` | `volatile` keyword | Hardware registers, signal handlers, embedded |
+| File | Topic | Why It Matters for Exams & Interviews |
+|---|---|---|
+| [1-Build-Process.md](1-Build-Process.md) | Preprocessing → Linking & Libraries | Explains linker errors (`undefined reference`), `-lm` order, static vs dynamic libs |
+| [2-GDB-Debugging.md](2-GDB-Debugging.md) | Debugging with GDB | Trace `SIGSEGV`, stack frames (`bt`), watchpoints, and core dumps |
+| [3-Memory-Leaks.md](3-Memory-Leaks.md) | Heap Safety, Valgrind & ASan | Catch leaks, double-free, and use-after-free (`-fsanitize=address`) |
+| [4-Signals.md](4-Signals.md) | UNIX Signals (`signal` vs `sigaction`) | Async-signal safety, `volatile sig_atomic_t`, `SIGKILL`, `SIGCHLD` |
+| [5-Struct-Padding-Alignment.md](5-Struct-Padding-Alignment.md) | Struct Padding & Alignment | Predict `sizeof(struct)` accurately in MCQs/GATE and optimize memory |
+| [6-Undefined-Behavior.md](6-Undefined-Behavior.md) | Undefined Behavior (UB) | Sequence points, signed overflow, strict aliasing, UBSan |
+| [7-Endianness.md](7-Endianness.md) | Little vs Big Endian | Byte-order memory diagrams, detection code, `htonl`/`ntohl` |
+| [8-Volatile-Keyword.md](8-Volatile-Keyword.md) | The `volatile` Keyword | Compiler register caching, `const volatile`, why `volatile` ≠ thread-safe |
+| [9-Preprocessor-And-Macros.md](9-Preprocessor-And-Macros.md) | Preprocessor, Macros & Include Guards | Macro expansion bugs (`SQUARE(x+1)`), `#ifdef`, header guards |
 
-## How to study:
-
-1. Read `1-Build-Process.md` first — foundation of everything.
-2. `2-GDB-Debugging.md` will help you fix crashes in real projects.
-3. `3-Memory-Leaks.md` + `4-Signals.md` for writing robust system software.
-4. `5`, `6`, `7`, `8` for low-level/system programming understanding.
-
-All notes are in **simple English** with practical examples relevant to corporate/system roles.
+## Suggested Study Order
+1. Read `9-Preprocessor-And-Macros.md` and `1-Build-Process.md` together to see how `.c` + `.h` files become executables.
+2. Read `2-GDB-Debugging.md` and `3-Memory-Leaks.md` before writing lab programs (saves hours debugging segfaults!).
+3. Read `5`, `6`, `7`, `8`, and `4` for systems/GATE/corporate interviews.
